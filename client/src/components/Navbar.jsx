@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { TrainFront, Zap, ClipboardList, LogOut, User, Wifi, WifiOff } from 'lucide-react';
+import { TrainFront, Zap, ClipboardList, LogOut, User, Wifi, WifiOff, Shield } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function Navbar() {
@@ -35,7 +35,7 @@ export default function Navbar() {
         <nav className="flex items-center gap-1 sm:gap-2">
           <NavLink to="/" end className={navLinkClass}>
             <TrainFront className="w-4 h-4" />
-            <span className="hidden md:inline">Book Seats</span>
+            <span className="hidden md:inline">Book Buses</span>
           </NavLink>
           <NavLink to="/simulator" className={navLinkClass}>
             <Zap className="w-4 h-4" />
@@ -45,6 +45,12 @@ export default function Navbar() {
             <ClipboardList className="w-4 h-4" />
             <span className="hidden md:inline">Audit Log</span>
           </NavLink>
+          {user?.role === 'admin' && (
+            <NavLink to="/admin" className={navLinkClass}>
+              <Shield className="w-4 h-4 text-violet-400" />
+              <span className="hidden md:inline">Admin Console</span>
+            </NavLink>
+          )}
         </nav>
 
         <div className="flex items-center gap-3">
@@ -54,13 +60,12 @@ export default function Navbar() {
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                 : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
             }`}
-            title={socketConnected ? 'Real-time WebSocket Connected' : 'WebSocket Disconnected'}
           >
             {socketConnected ? (
               <>
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 <Wifi className="w-3.5 h-3.5" />
-                <span>Connected</span>
+                <span>Live</span>
               </>
             ) : (
               <>

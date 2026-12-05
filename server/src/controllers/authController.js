@@ -53,12 +53,11 @@ function normalizePhone(rawPhone) {
   return null;
 }
 
-function isTwilioEnabled() {
-  return (
-    process.env.OTP_PROVIDER === 'twilio' &&
-    Boolean(process.env.TWILIO_ACCOUNT_SID) &&
-    Boolean(process.env.TWILIO_AUTH_TOKEN) &&
-    Boolean(process.env.TWILIO_PHONE_NUMBER)
+function isTwilioConfigured() {
+  return Boolean(
+    process.env.TWILIO_ACCOUNT_SID &&
+      process.env.TWILIO_AUTH_TOKEN &&
+      process.env.TWILIO_PHONE_NUMBER
   );
 }
 
@@ -72,7 +71,6 @@ function setAuthCookie(res, token) {
 }
 
 async function getAuthConfig(req, res) {
-  const twilioReady = isTwilioEnabled();
   const firebaseReady = Boolean(
     process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
       (process.env.FIREBASE_PROJECT_ID &&
@@ -81,7 +79,8 @@ async function getAuthConfig(req, res) {
   );
 
   return res.json({
-    otpProvider: twilioReady ? 'twilio' : 'mock',
+    otpProvider: 'twilio',
+    twilioReady: isTwilioConfigured(),
     firebaseConfigured: firebaseReady,
     nodeEnv: process.env.NODE_ENV || 'development',
   });
@@ -91,6 +90,13 @@ async function sendOtp(req, res) {
   const phone = normalizePhone(req.body.phone);
   if (!phone) {
     return res.status(400).json({ error: 'Invalid mobile number. Enter a 10-digit number or E.164 format (+91...).' });
+  }
+
+  if (!isTwilioConfigured()) {
+    return res.status(503).json({
+      error:
+        'Twilio SMS is missing TWILIO_PHONE_NUMBER in server/.env. Claim a free trial phone number in Twilio Console and add it to send live SMS OTPs.',
+    });
   }
 
   try {
@@ -110,53 +116,26 @@ async function sendOtp(req, res) {
     const otp = String(crypto.randomInt(100000, 1000000));
     await redis.set(`otp:${phone}`, otp, 'EX', 300); // 5 minutes TTL
 
-    if (isTwilioEnabled()) {
-      try {
-        const client = getTwilioClient();
-        await client.messages.create({
-          body: `Your SeatSync verification code is ${otp}. Valid for 5 minutes.`,
-          from: process.env.TWILIO_PHONE_NUMBER,
-          to: phone,
-        });
-        return res.json({
-          success: true,
-          mode: 'twilio',
-          phone,
-          expiresIn: 300,
-          message: 'OTP sent via SMS.',
-        });
-      } catch (twilioErr) {
-        console.warn('[Auth:sendOtp] Twilio SMS failed:', twilioErr.message);
-        if (process.env.NODE_ENV !== 'development') {
-          return res.status(502).json({ error: `Twilio SMS failed: ${twilioErr.message}` });
-        }
-        // In development, fall back to mock OTP banner so testing is never blocked
-        return res.json({
-          success: true,
-          mode: 'mock',
-          phone,
-          expiresIn: 300,
-          devOtp: otp,
-          message: `Twilio SMS fallback (${twilioErr.message}). Use dev OTP shown.`,
-        });
-      }
-    }
-
-    console.log(`\n========================================`);
-    console.log(`[SeatSync Mock OTP] Phone: ${phone} | OTP: ${otp} (Valid 5 min)`);
-    console.log(`========================================\n`);
+    const client = getTwilioClient();
+    const message = await client.messages.create({
+      body: `Your SeatSync verification code is ${otp}. Valid for 5 minutes.`,
+      from: process.env.TWILIO_PHONE_NUMBER,
+      to: phone,
+    });
 
     return res.json({
       success: true,
-      mode: 'mock',
+      mode: 'twilio',
+      sid: message.sid,
       phone,
       expiresIn: 300,
-      devOtp: otp,
-      message: 'Mock OTP generated (configure Twilio credentials to send real SMS).',
+      message: `OTP sent via Twilio SMS to ${phone}.`,
     });
   } catch (err) {
-    console.error('[Auth:sendOtp] Error:', err);
-    return res.status(500).json({ error: 'Failed to send OTP' });
+    console.error('[Auth:sendOtp] Twilio Error:', err.message);
+    return res.status(502).json({
+      error: `Twilio SMS failed: ${err.message}`,
+    });
   }
 }
 
@@ -186,7 +165,7 @@ async function verifyOtp(req, res) {
       [phone, name]
     );
 
-    const user = rows[0];
+    const user = { ...rows[0], role: 'user' };
     const token = signToken(user);
     setAuthCookie(res, token);
 
@@ -210,26 +189,38 @@ async function googleSignIn(req, res) {
   const firebaseAuth = getFirebaseAuth();
   if (!firebaseAuth) {
     return res.status(503).json({
-      error: 'Google Sign-In is not configured on the server yet. Add FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY to server/.env.',
+      error: 'Google Sign-In is not configured on the server.',
     });
   }
 
   try {
     const decoded = await firebaseAuth.verifyIdToken(idToken);
-    if (!decoded.email) {
-      return res.status(400).json({ error: 'Google account has no verified email.' });
+    if (!decoded.email && !decoded.phone_number) {
+      return res.status(400).json({ error: 'Firebase account has no verified email or phone.' });
     }
 
-    const { rows } = await db.query(
-      `INSERT INTO users (email, name)
-       VALUES ($1, $2)
-       ON CONFLICT (email) DO UPDATE
-         SET name = COALESCE(NULLIF($2, ''), users.name)
-       RETURNING id, phone, email, name, created_at`,
-      [decoded.email, decoded.name || decoded.email.split('@')[0]]
-    );
+    let rows;
+    if (decoded.email) {
+      ({ rows } = await db.query(
+        `INSERT INTO users (email, name)
+         VALUES ($1, $2)
+         ON CONFLICT (email) DO UPDATE
+           SET name = COALESCE(NULLIF($2, ''), users.name)
+         RETURNING id, phone, email, name, created_at`,
+        [decoded.email, decoded.name || decoded.email.split('@')[0]]
+      ));
+    } else {
+      ({ rows } = await db.query(
+        `INSERT INTO users (phone, name)
+         VALUES ($1, $2)
+         ON CONFLICT (phone) DO UPDATE
+           SET name = COALESCE(NULLIF($2, ''), users.name)
+         RETURNING id, phone, email, name, created_at`,
+        [decoded.phone_number, decoded.name || decoded.phone_number]
+      ));
+    }
 
-    const user = rows[0];
+    const user = { ...rows[0], role: 'user' };
     const token = signToken(user);
     setAuthCookie(res, token);
 
@@ -244,6 +235,34 @@ async function googleSignIn(req, res) {
   }
 }
 
+async function adminLogin(req, res) {
+  const adminId = String(req.body.adminId || '').trim();
+  const password = String(req.body.password || '');
+
+  const expectedId = process.env.ADMIN_ID || 'admin';
+  const expectedPassword = process.env.ADMIN_PASSWORD || 'seatsync_admin_2026';
+
+  if (adminId !== expectedId || password !== expectedPassword) {
+    return res.status(401).json({ error: 'Invalid Admin ID or Password.' });
+  }
+
+  const adminUser = {
+    id: `admin:${adminId}`,
+    name: 'SeatSync Admin',
+    role: 'admin',
+    phone: null,
+    email: null,
+  };
+  const token = signToken(adminUser);
+  setAuthCookie(res, token);
+
+  return res.json({
+    success: true,
+    token,
+    user: adminUser,
+  });
+}
+
 async function demoToken(req, res) {
   if (process.env.NODE_ENV !== 'development') {
     return res.status(403).json({ error: 'Demo token endpoint is disabled in production.' });
@@ -251,7 +270,7 @@ async function demoToken(req, res) {
 
   const userId = String(req.body.userId || `demo-${crypto.randomUUID().slice(0, 8)}`);
   const name = String(req.body.name || userId);
-  const user = { id: userId, name, phone: null, email: null };
+  const user = { id: userId, name, role: 'user', phone: null, email: null };
   const token = signToken(user);
   setAuthCookie(res, token);
 
@@ -272,6 +291,7 @@ module.exports = {
   sendOtp,
   verifyOtp,
   googleSignIn,
+  adminLogin,
   demoToken,
   getMe,
   logout,

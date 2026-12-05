@@ -9,6 +9,7 @@ function signToken(user) {
       phone: user.phone || null,
       email: user.email || null,
       name: user.name || null,
+      role: user.role || 'user',
     },
     JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
@@ -38,6 +39,7 @@ function authenticate(req, res, next) {
     req.user = {
       id: String(req.headers['x-test-user-id']),
       name: `LoadTest-${req.headers['x-test-user-id']}`,
+      role: 'user',
       isLoadTest: true,
     };
     return next();
@@ -55,6 +57,7 @@ function authenticate(req, res, next) {
       phone: decoded.phone,
       email: decoded.email,
       name: decoded.name,
+      role: decoded.role || 'user',
     };
     return next();
   } catch (err) {
@@ -62,8 +65,16 @@ function authenticate(req, res, next) {
   }
 }
 
+function requireAdmin(req, res, next) {
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin privileges required.' });
+  }
+  return next();
+}
+
 module.exports = {
   signToken,
   authenticate,
+  requireAdmin,
   isLoadTestRequest,
 };

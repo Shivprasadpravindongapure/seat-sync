@@ -1,9 +1,10 @@
 const express = require('express');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireAdmin } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimiter');
 const authController = require('../controllers/authController');
 const seatController = require('../controllers/seatController');
 const bookingController = require('../controllers/bookingController');
+const adminController = require('../controllers/adminController');
 
 const router = express.Router();
 
@@ -18,12 +19,14 @@ router.get('/auth/config', authController.getAuthConfig);
 router.post('/auth/send-otp', authController.sendOtp);
 router.post('/auth/verify-otp', authController.verifyOtp);
 router.post('/auth/google', authController.googleSignIn);
+router.post('/auth/admin-login', authController.adminLogin);
 router.post('/auth/demo-token', authController.demoToken);
 router.post('/auth/logout', authController.logout);
 router.get('/auth/me', authenticate, authController.getMe);
 
 // Transit & Seat routes
 router.get('/stations', authenticate, seatController.getStations);
+router.get('/buses/search', authenticate, seatController.searchBuses);
 router.get('/seats', authenticate, seatController.getSeats);
 router.post('/seats/hold', authenticate, apiLimiter, seatController.holdSeat);
 router.delete('/seats/hold', authenticate, seatController.releaseHold);
@@ -32,5 +35,14 @@ router.delete('/seats/hold', authenticate, seatController.releaseHold);
 router.post('/bookings/confirm', authenticate, apiLimiter, bookingController.confirmBooking);
 router.get('/bookings/logs', authenticate, bookingController.getBookingLogs);
 router.post('/admin/reset', authenticate, bookingController.resetDemo);
+
+// Admin Management routes (Protected by requireAdmin)
+router.get('/admin/overview', authenticate, requireAdmin, adminController.getAdminOverview);
+router.post('/admin/routes', authenticate, requireAdmin, adminController.createRoute);
+router.post('/admin/routes/:routeId/stations', authenticate, requireAdmin, adminController.upsertStation);
+router.post('/admin/buses', authenticate, requireAdmin, adminController.createBus);
+router.patch('/admin/buses/:id', authenticate, requireAdmin, adminController.updateBus);
+router.delete('/admin/buses/:id', authenticate, requireAdmin, adminController.deleteBus);
+router.put('/admin/policies', authenticate, requireAdmin, adminController.updatePolicies);
 
 module.exports = router;

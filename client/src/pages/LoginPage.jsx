@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { TrainFront, Smartphone, ShieldCheck, ArrowRight, Sparkles, RefreshCw } from 'lucide-react';
+import { useNavigate, Link } from 'react-router-dom';
+import { TrainFront, Smartphone, ShieldCheck, ArrowRight, RefreshCw, Lock, AlertTriangle } from 'lucide-react';
 import api from '../services/api';
 import { isFirebaseConfigured, signInWithGooglePopup } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
@@ -12,10 +12,9 @@ export default function LoginPage() {
   const [name, setName] = useState('');
   const [otp, setOtp] = useState('');
   const [step, setStep] = useState('phone'); // 'phone' | 'verify'
-  const [devOtpBanner, setDevOtpBanner] = useState(null);
   const [resendTimer, setResendTimer] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [authConfig, setAuthConfig] = useState({ otpProvider: 'mock', firebaseConfigured: false });
+  const [authConfig, setAuthConfig] = useState({ twilioReady: false, firebaseConfigured: false });
 
   const { loginWithSession, user } = useAuth();
   const { addToast } = useToast();
@@ -23,7 +22,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (user) {
-      navigate('/', { replace: true });
+      navigate(user.role === 'admin' ? '/admin' : '/', { replace: true });
     }
   }, [user, navigate]);
 
@@ -54,15 +53,9 @@ export default function LoginPage() {
       const res = await api.post('/auth/send-otp', { phone: formatted });
       setStep('verify');
       setResendTimer(30);
-      if (res.data.mode === 'mock' && res.data.devOtp) {
-        setDevOtpBanner(res.data.devOtp);
-        addToast(`Dev Mock OTP: ${res.data.devOtp}`, 'info', 6000);
-      } else {
-        setDevOtpBanner(null);
-        addToast('OTP sent via SMS!', 'success');
-      }
+      addToast(res.data.message || 'OTP sent via Twilio SMS!', 'success');
     } catch (err) {
-      addToast(err.response?.data?.error || 'Failed to send OTP', 'error');
+      addToast(err.response?.data?.error || 'Failed to send OTP', 'error', 6000);
     } finally {
       setLoading(false);
     }
@@ -103,10 +96,7 @@ export default function LoginPage() {
       addToast('Signed in with Google!', 'success');
       navigate('/', { replace: true });
     } catch (err) {
-      addToast(
-        err.response?.data?.error || err.message || 'Google Sign-In failed',
-        'error'
-      );
+      addToast(err.response?.data?.error || err.message || 'Google Sign-In failed', 'error');
     } finally {
       setLoading(false);
     }
@@ -114,35 +104,42 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 relative overflow-hidden">
-      {/* Subtle background glow */}
       <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-indigo-600/15 blur-[120px] rounded-full pointer-events-none" />
 
+      {/* Single Admin Button */}
+      <div className="absolute top-5 right-5 z-20">
+        <Link
+          to="/admin/login"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 shadow-lg transition-all"
+        >
+          <Lock className="w-3.5 h-3.5 text-indigo-400" />
+          <span>Admin</span>
+        </Link>
+      </div>
+
       <div className="w-full max-w-md relative z-10">
-        {/* Logo */}
         <div className="flex flex-col items-center mb-8">
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-xl shadow-indigo-500/25 mb-3">
             <TrainFront className="w-6 h-6 text-white" />
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight">SeatSync</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Real-Time Multi-Leg Transit & Seat Allocation
+            Multi-Route Bus, Tatkal & Real-Time Seat Allocation
           </p>
         </div>
 
-        {/* Mode indicator */}
-        {authConfig.otpProvider === 'mock' && (
-          <div className="mb-4 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2.5 text-xs text-amber-200">
-            <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+        {tab === 'otp' && !authConfig.twilioReady && (
+          <div className="mb-4 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <span>
-              <strong>Dev Mock OTP Mode:</strong> OTPs are logged to server console & displayed
-              here for instant testing.
+              Live Twilio SMS requires <code className="text-amber-100">TWILIO_PHONE_NUMBER</code>{' '}
+              in <code className="text-amber-100">server/.env</code>. You can also sign in right
+              now using the <strong>Google Sign-In</strong> tab.
             </span>
           </div>
         )}
 
-        {/* Auth Card */}
         <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 shadow-2xl backdrop-blur-xl">
-          {/* Tabs */}
           <div className="grid grid-cols-2 gap-2 p-1 bg-slate-950 rounded-xl border border-slate-800 mb-6">
             <button
               type="button"
@@ -153,7 +150,7 @@ export default function LoginPage() {
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Mobile OTP
+              Mobile OTP (Twilio)
             </button>
             <button
               type="button"
@@ -210,23 +207,12 @@ export default function LoginPage() {
                   className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-600/25 transition-all"
                 >
                   <Smartphone className="w-4 h-4" />
-                  <span>{loading ? 'Sending OTP...' : 'Send 6-Digit OTP'}</span>
+                  <span>{loading ? 'Sending SMS...' : 'Send 6-Digit SMS OTP'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
             ) : (
               <form onSubmit={handleVerifyOtp} className="space-y-4">
-                {devOtpBanner && (
-                  <div className="p-3 rounded-xl bg-indigo-500/15 border border-indigo-500/40 text-center">
-                    <div className="text-[11px] uppercase tracking-wider text-indigo-300">
-                      Dev Mock OTP
-                    </div>
-                    <div className="text-2xl font-mono font-bold text-white tracking-[0.25em] mt-1">
-                      {devOtpBanner}
-                    </div>
-                  </div>
-                )}
-
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-medium text-slate-300">
@@ -284,13 +270,6 @@ export default function LoginPage() {
                 Sign in with your Google account via Firebase Authentication to receive a SeatSync
                 JWT session.
               </p>
-
-              {!isFirebaseConfigured && (
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
-                  Firebase Web SDK keys (<code className="text-indigo-300">VITE_FIREBASE_*</code>)
-                  are not set yet in <code className="text-indigo-300">client/.env</code>.
-                </div>
-              )}
 
               <button
                 type="button"

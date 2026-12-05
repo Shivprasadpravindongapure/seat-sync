@@ -4,11 +4,13 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import Navbar from './components/Navbar';
 import LoginPage from './pages/LoginPage';
+import AdminLoginPage from './pages/AdminLoginPage';
+import AdminPage from './pages/AdminPage';
 import BookingPage from './pages/BookingPage';
 import SimulatorPage from './pages/SimulatorPage';
 import AuditLogPage from './pages/AuditLogPage';
 
-function ProtectedLayout({ children }) {
+function ProtectedLayout({ children, adminOnly = false }) {
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -20,7 +22,11 @@ function ProtectedLayout({ children }) {
   }
 
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={adminOnly ? '/admin/login' : '/login'} replace />;
+  }
+
+  if (adminOnly && user.role !== 'admin') {
+    return <Navigate to="/" replace />;
   }
 
   return (
@@ -38,6 +44,15 @@ export default function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/admin/login" element={<AdminLoginPage />} />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedLayout adminOnly>
+                  <AdminPage />
+                </ProtectedLayout>
+              }
+            />
             <Route
               path="/"
               element={
