@@ -1,0 +1,71 @@
+import React from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ToastProvider } from './context/ToastContext';
+import Navbar from './components/Navbar';
+import LoginPage from './pages/LoginPage';
+import BookingPage from './pages/BookingPage';
+import SimulatorPage from './pages/SimulatorPage';
+import AuditLogPage from './pages/AuditLogPage';
+
+function ProtectedLayout({ children }) {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-sm">
+        Verifying session...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <Navbar />
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">{children}</main>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/"
+              element={
+                <ProtectedLayout>
+                  <BookingPage />
+                </ProtectedLayout>
+              }
+            />
+            <Route
+              path="/simulator"
+              element={
+                <ProtectedLayout>
+                  <SimulatorPage />
+                </ProtectedLayout>
+              }
+            />
+            <Route
+              path="/audit"
+              element={
+                <ProtectedLayout>
+                  <AuditLogPage />
+                </ProtectedLayout>
+              }
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
+    </ToastProvider>
+  );
+}
