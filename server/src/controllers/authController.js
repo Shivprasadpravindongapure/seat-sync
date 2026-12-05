@@ -111,19 +111,35 @@ async function sendOtp(req, res) {
     await redis.set(`otp:${phone}`, otp, 'EX', 300); // 5 minutes TTL
 
     if (isTwilioEnabled()) {
-      const client = getTwilioClient();
-      await client.messages.create({
-        body: `Your SeatSync verification code is ${otp}. Valid for 5 minutes.`,
-        from: process.env.TWILIO_PHONE_NUMBER,
-        to: phone,
-      });
-      return res.json({
-        success: true,
-        mode: 'twilio',
-        phone,
-        expiresIn: 300,
-        message: 'OTP sent via SMS.',
-      });
+      try {
+        const client = getTwilioClient();
+        await client.messages.create({
+          body: `Your SeatSync verification code is ${otp}. Valid for 5 minutes.`,
+          from: process.env.TWILIO_PHONE_NUMBER,
+          to: phone,
+        });
+        return res.json({
+          success: true,
+          mode: 'twilio',
+          phone,
+          expiresIn: 300,
+          message: 'OTP sent via SMS.',
+        });
+      } catch (twilioErr) {
+        console.warn('[Auth:sendOtp] Twilio SMS failed:', twilioErr.message);
+        if (process.env.NODE_ENV !== 'development') {
+          return res.status(502).json({ error: `Twilio SMS failed: ${twilioErr.message}` });
+        }
+        // In development, fall back to mock OTP banner so testing is never blocked
+        return res.json({
+          success: true,
+          mode: 'mock',
+          phone,
+          expiresIn: 300,
+          devOtp: otp,
+          message: `Twilio SMS fallback (${twilioErr.message}). Use dev OTP shown.`,
+        });
+      }
     }
 
     console.log(`\n========================================`);
