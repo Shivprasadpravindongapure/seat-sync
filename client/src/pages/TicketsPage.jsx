@@ -20,6 +20,8 @@ export default function TicketsPage() {
   const [pnrResult, setPnrResult] = useState(null);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
+  const [emailInput, setEmailInput] = useState('');
+  const [sendingEmail, setSendingEmail] = useState(false);
   const { addToast } = useToast();
 
   const fetchMyBookings = useCallback(async () => {
@@ -280,12 +282,48 @@ export default function TicketsPage() {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Payment</span>
+                <span className="text-slate-500">Payment Slip</span>
                 <span className="font-mono text-emerald-700">
                   ₹{selectedTicket.amount} ({selectedTicket.payment_method} •{' '}
                   {selectedTicket.payment_id})
                 </span>
               </div>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="email"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="Send to Gmail (e.g. name@gmail.com)"
+                className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+              />
+              <button
+                type="button"
+                disabled={sendingEmail || !emailInput.trim()}
+                onClick={async () => {
+                  setSendingEmail(true);
+                  try {
+                    const res = await api.post(`/bookings/${selectedTicket.id}/email-ticket`, {
+                      email: emailInput.trim(),
+                    });
+                    addToast(
+                      res.data.sent
+                        ? `E-Ticket sent to ${emailInput.trim()}!`
+                        : res.data.reason,
+                      res.data.sent ? 'success' : 'info',
+                      5000
+                    );
+                  } catch (err) {
+                    addToast(err.response?.data?.error || 'Failed to email ticket', 'error');
+                  } finally {
+                    setSendingEmail(false);
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold"
+              >
+                {sendingEmail ? 'Sending...' : 'Email Gmail'}
+              </button>
             </div>
 
             <button
@@ -294,7 +332,7 @@ export default function TicketsPage() {
               className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm"
             >
               <Printer className="w-4 h-4" />
-              <span>Print / Save as PDF</span>
+              <span>Print / Save Payment Slip & E-Ticket</span>
             </button>
           </div>
         </div>

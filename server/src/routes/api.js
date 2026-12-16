@@ -38,6 +38,7 @@ router.post('/bookings/confirm', authenticate, apiLimiter, bookingController.con
 router.get('/bookings/my', authenticate, bookingController.getMyBookings);
 router.get('/bookings/pnr/:pnr', authenticate, bookingController.getBookingByPnr);
 router.post('/bookings/:id/cancel', authenticate, bookingController.cancelBooking);
+router.post('/bookings/:id/email-ticket', authenticate, bookingController.emailTicket);
 router.get('/bookings/logs', authenticate, bookingController.getBookingLogs);
 router.post('/admin/reset', authenticate, bookingController.resetDemo);
 

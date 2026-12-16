@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const db = require('../config/db');
 const { redis, normalizeDate, getHoldKeys } = require('../config/redis');
 const { getPoliciesMap, notifyWaitlistIfAny } = require('./seatController');
+const { sendTicketEmail } = require('../utils/mailer');
 
 function generatePnr() {
   return `SS-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -215,6 +216,25 @@ async function confirmBooking(req, res) {
       booking: committedBookings[0],
       bookings: committedBookings,
     };
+
+    // Optional Gmail E-Ticket & Payment Slip dispatch
+    if (!isReplay && req.body.contactEmail) {
+      const stNames = await db
+        .query(
+          `SELECT stop_order, name FROM stations WHERE route_id = (SELECT route_id FROM buses WHERE id = $1)`,
+          [committedBookings[0].bus_id]
+        )
+        .catch(() => ({ rows: [] }));
+      const stMap = Object.fromEntries(stNames.rows.map((r) => [r.stop_order, r.name]));
+      const emailResult = await sendTicketEmail({
+        toEmail: req.body.contactEmail,
+        bookings: committedBookings,
+        fromStation: stMap[fromOrder] || req.body.fromStation,
+        toStation: stMap[toOrder] || req.body.toStation,
+      });
+      responsePayload.emailStatus = emailResult;
+    }
+
     await redis.set(redisIdemKey, JSON.stringify(responsePayload), 'EX', 86400);
 
     if (!isReplay) {
@@ -472,11 +492,52 @@ async function resetDemo(req, res) {
   }
 }
 
+async function emailTicket(req, res) {
+  const bookingId = req.params.id;
+  const toEmail = String(req.body.email || req.user.email || '').trim();
+  if (!toEmail) {
+    return res.status(400).json({ error: 'Recipient Gmail address is required.' });
+  }
+
+  try {
+    const { rows } = await db.query(
+      `SELECT b.*, s.seat_number, bu.bus_number, bu.bus_name,
+              st_from.name AS from_station, st_to.name AS to_station
+       FROM bookings b
+       JOIN seats s ON s.id = b.seat_id
+       JOIN buses bu ON bu.id = b.bus_id
+       LEFT JOIN stations st_from ON st_from.route_id = bu.route_id AND st_from.stop_order = b.from_order
+       LEFT JOIN stations st_to ON st_to.route_id = bu.route_id AND st_to.stop_order = b.to_order
+       WHERE b.id = $1`,
+      [bookingId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Booking not found.' });
+    }
+    const b = rows[0];
+    if (b.user_id !== String(req.user.id) && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Not authorized to email this ticket.' });
+    }
+
+    const result = await sendTicketEmail({
+      toEmail,
+      bookings: [b],
+      fromStation: b.from_station,
+      toStation: b.to_station,
+    });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    console.error('[Bookings:email] Error:', err.message);
+    return res.status(500).json({ error: 'Failed to send ticket email.' });
+  }
+}
+
 module.exports = {
   confirmBooking,
   getMyBookings,
   getBookingByPnr,
   cancelBooking,
+  emailTicket,
   getBookingLogs,
   resetDemo,
 };

@@ -12,31 +12,55 @@ import {
   ArrowLeftRight,
   Users,
   Calendar,
-  Sparkles,
 } from 'lucide-react';
 import api from '../services/api';
 import { socket } from '../services/socket';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import SeatGrid from '../components/SeatGrid';
 import HoldTimerModal from '../components/HoldTimerModal';
 import TravelLoader from '../components/TravelLoader';
 
-const MODES = [
-  { id: 'ALL', label: 'All Modes', icon: Sparkles },
-  { id: 'TRAIN', label: 'Trains', icon: TrainFront },
-  { id: 'BUS', label: 'Buses', icon: Bus },
-  { id: 'FLIGHT', label: 'Flights', icon: Plane },
-  { id: 'TRAVELS', label: 'Travels', icon: Car },
+const CATEGORIES = [
+  {
+    id: 'TRAIN',
+    label: 'Trains',
+    icon: TrainFront,
+    gradient: 'from-teal-700 via-teal-600 to-emerald-600',
+    tagline: 'IRCTC-style 3AC / Sleeper Coaches • Live Tatkal Waitlist • Split-Seat Finder',
+  },
+  {
+    id: 'BUS',
+    label: 'Buses',
+    icon: Bus,
+    gradient: 'from-emerald-700 via-teal-600 to-cyan-600',
+    tagline: 'AC Sleeper (2+1) & Seater Coaches • Verified Boarding & Dropping Points',
+  },
+  {
+    id: 'FLIGHT',
+    label: 'Flights',
+    icon: Plane,
+    gradient: 'from-indigo-700 via-blue-600 to-teal-600',
+    tagline: 'Non-Stop Domestic Cabin (3+3) • Instant PNR & E-Ticket Dispatch',
+  },
+  {
+    id: 'TRAVELS',
+    label: 'Travels',
+    icon: Car,
+    gradient: 'from-slate-800 via-teal-700 to-emerald-600',
+    tagline: 'Private Force Urbania, Tempo Travellers & Luxury Intercity Cabs',
+  },
 ];
 
 export default function BookingPage() {
   const today = new Date().toISOString().slice(0, 10);
+  const { user } = useAuth();
   const [stationNames, setStationNames] = useState([]);
   const [fromName, setFromName] = useState('Pune');
   const [toName, setToName] = useState('Ahmedabad');
   const [travelDate, setTravelDate] = useState(today);
-  const [modeFilter, setModeFilter] = useState('ALL');
-  const [sortFilter, setSortFilter] = useState('DEFAULT'); // DEFAULT | TATKAL | CHEAPEST | EARLIEST
+  const [activeCategory, setActiveCategory] = useState('TRAIN');
+  const [sortFilter, setSortFilter] = useState('DEFAULT');
 
   const [buses, setBuses] = useState([]);
   const [policies, setPolicies] = useState({});
@@ -55,6 +79,7 @@ export default function BookingPage() {
   const [lastReceipt, setLastReceipt] = useState(null);
 
   const { addToast } = useToast();
+  const currentCat = CATEGORIES.find((c) => c.id === activeCategory) || CATEGORIES[0];
 
   const loadStations = useCallback(async () => {
     try {
@@ -74,7 +99,7 @@ export default function BookingPage() {
       const res = await api.get(
         `/buses/search?fromName=${encodeURIComponent(fromName)}&toName=${encodeURIComponent(
           toName
-        )}&mode=${modeFilter}&date=${travelDate}`
+        )}&mode=${activeCategory}&date=${travelDate}`
       );
       const list = res.data.buses || [];
       setBuses(list);
@@ -94,7 +119,7 @@ export default function BookingPage() {
     } finally {
       setSearching(false);
     }
-  }, [fromName, toName, modeFilter, travelDate, addToast]);
+  }, [fromName, toName, activeCategory, travelDate, addToast]);
 
   const fetchSeatsForBus = useCallback(
     async (bus) => {
@@ -193,6 +218,7 @@ export default function BookingPage() {
         travelDate,
         seatId: seat.id,
         seatIds: [seat.id],
+        seats: [{ id: seat.id, seatNumber: seat.seatNumber }],
         seatNumber: seat.seatNumber,
         fromOrder: selectedBus.from_order,
         toOrder: selectedBus.to_order,
@@ -238,6 +264,7 @@ export default function BookingPage() {
         travelDate: res.data.travelDate,
         seatId: res.data.seatId,
         seatIds: res.data.seatIds,
+        seats: res.data.seats,
         seatNumber: res.data.seatNumber,
         fromOrder: res.data.fromOrder,
         toOrder: res.data.toOrder,
@@ -289,9 +316,12 @@ export default function BookingPage() {
           fromOrder: activeHold.fromOrder,
           toOrder: activeHold.toOrder,
           travelDate: activeHold.travelDate,
-          boardingPoint: activeHold.pickupPoint,
-          droppingPoint: activeHold.droppingPoint,
+          fromStation: activeHold.fromStation,
+          toStation: activeHold.toStation,
+          boardingPoint: paymentInfo.boardingPoint || activeHold.pickupPoint,
+          droppingPoint: paymentInfo.droppingPoint || activeHold.droppingPoint,
           passengerDetails: paymentInfo.passengerDetails,
+          contactEmail: paymentInfo.contactEmail,
           paymentMethod: paymentInfo.paymentMethod || 'UPI',
           paymentId: paymentInfo.paymentId,
         },
@@ -299,7 +329,10 @@ export default function BookingPage() {
           headers: { 'Idempotency-Key': activeHold.idempotencyKey },
         }
       );
-      setLastReceipt({ booking: res.data.booking });
+      setLastReceipt({
+        booking: res.data.booking,
+        emailStatus: res.data.emailStatus,
+      });
       addToast(`Ticket Confirmed! PNR: ${res.data.booking?.pnr}`, 'success', 5000);
       fetchSeatsForBus(selectedBus);
       searchVehicles();
@@ -310,7 +343,7 @@ export default function BookingPage() {
     }
   };
 
-  const handleDoubleClickTest = async (passengerDetails) => {
+  const handleDoubleClickTest = async (extra = {}) => {
     if (!activeHold) return;
     setConfirming(true);
     try {
@@ -319,9 +352,12 @@ export default function BookingPage() {
         fromOrder: activeHold.fromOrder,
         toOrder: activeHold.toOrder,
         travelDate: activeHold.travelDate,
-        boardingPoint: activeHold.pickupPoint,
-        droppingPoint: activeHold.droppingPoint,
-        passengerDetails,
+        fromStation: activeHold.fromStation,
+        toStation: activeHold.toStation,
+        boardingPoint: extra.boardingPoint || activeHold.pickupPoint,
+        droppingPoint: extra.droppingPoint || activeHold.droppingPoint,
+        passengerDetails: extra.passengerDetails,
+        contactEmail: extra.contactEmail,
         paymentMethod: 'UPI',
         paymentId: `pay_dc_${Date.now().toString(36)}`,
       };
@@ -337,6 +373,7 @@ export default function BookingPage() {
       const samePnr = r1.data.booking?.pnr === r2.data.booking?.pnr;
       setLastReceipt({
         booking: r1.data.booking,
+        emailStatus: r1.data.emailStatus,
         doubleClickSummary: `2x Rapid Pay -> Both returned 200 OK with identical PNR (${samePnr ? '1 DB transaction verified' : 'Mismatch'})`,
       });
       addToast('Double-click idempotency verified! 2 requests → 1 booking.', 'success', 5000);
@@ -369,51 +406,61 @@ export default function BookingPage() {
     }
   };
 
-  const ModeIcon = (m) => {
-    if (m === 'TRAIN') return TrainFront;
-    if (m === 'FLIGHT') return Plane;
-    if (m === 'TRAVELS') return Car;
-    return Bus;
-  };
+  const CatIcon = currentCat.icon;
 
   return (
     <div className="space-y-6">
-      {/* ConfirmTkt-Style Search Hero Banner */}
-      <div className="bg-gradient-to-br from-teal-700 via-teal-600 to-emerald-600 rounded-3xl p-5 sm:p-7 text-white shadow-lg">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+      {/* Dedicated Category Sections Switcher */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {CATEGORIES.map((cat) => {
+          const Icon = cat.icon;
+          const active = activeCategory === cat.id;
+          return (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => {
+                setActiveCategory(cat.id);
+                setSortFilter('DEFAULT');
+              }}
+              className={`flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-all ${
+                active
+                  ? 'bg-teal-600 text-white border-teal-600 shadow-md shadow-teal-600/20'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400'
+              }`}
+            >
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  active ? 'bg-white/20 text-white' : 'bg-teal-50 text-teal-700'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="font-bold text-sm">{cat.label}</div>
+                <div className={`text-[11px] ${active ? 'text-teal-100' : 'text-slate-400'}`}>
+                  Dedicated Section
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Category-Specific Search Hero */}
+      <div className={`bg-gradient-to-br ${currentCat.gradient} rounded-3xl p-5 sm:p-7 text-white shadow-lg transition-all`}>
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+            <CatIcon className="w-5 h-5 text-white" />
+          </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-              Book Trains, Buses, Flights & Travels
+              {currentCat.label} Booking
             </h1>
-            <p className="text-xs sm:text-sm text-teal-100 mt-0.5">
-              Zero double-booking guarantee • Multi-leg seat allocation • Live Tatkal Waitlist
-            </p>
-          </div>
-
-          {/* Mode Switcher Tabs */}
-          <div className="flex flex-wrap gap-1.5 bg-teal-900/35 p-1 rounded-xl border border-white/15">
-            {MODES.map((m) => {
-              const Icon = m.icon;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setModeFilter(m.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                    modeFilter === m.id
-                      ? 'bg-white text-teal-800 shadow-sm'
-                      : 'text-teal-50 hover:bg-white/10'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{m.label}</span>
-                </button>
-              );
-            })}
+            <p className="text-xs sm:text-sm text-white/85">{currentCat.tagline}</p>
           </div>
         </div>
 
-        {/* Search Inputs */}
         <div className="bg-white rounded-2xl p-3 sm:p-4 text-slate-900 shadow-md grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
           <div className="md:col-span-4">
             <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
@@ -483,7 +530,7 @@ export default function BookingPage() {
               className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow transition-all"
             >
               <Search className="w-4 h-4" />
-              <span>Search</span>
+              <span>Search {currentCat.label}</span>
             </button>
           </div>
         </div>
@@ -494,7 +541,7 @@ export default function BookingPage() {
         <div className="flex flex-wrap items-center gap-2">
           {[
             { id: 'DEFAULT', label: 'Recommended' },
-            { id: 'TATKAL', label: '⚡ Tatkal Express' },
+            { id: 'TATKAL', label: '⚡ Tatkal Only' },
             { id: 'CHEAPEST', label: 'Lowest Fare' },
             { id: 'EARLIEST', label: 'Earliest Departure' },
           ].map((f) => (
@@ -513,25 +560,23 @@ export default function BookingPage() {
           ))}
         </div>
         <span className="text-xs text-slate-500 font-medium">
-          Showing {displayedVehicles.length} vehicle(s) for {travelDate}
+          Showing {displayedVehicles.length} {currentCat.label.toLowerCase()} for {travelDate}
         </span>
       </div>
 
       {/* Results Split View */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Vehicle Cards */}
         <div className="lg:col-span-5 space-y-3">
           {searching ? (
-            <TravelLoader mode={modeFilter} />
+            <TravelLoader mode={activeCategory} label={`Searching ${currentCat.label}...`} />
           ) : displayedVehicles.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-sm text-slate-500">
-              No vehicles found for <strong>{fromName} → {toName}</strong> ({modeFilter}). Try
-              <strong> Pune → Ahmedabad</strong>, <strong>Mumbai → Goa</strong>, or list a vehicle
-              in <strong>Partner Portal</strong>!
+              No <strong>{currentCat.label}</strong> found for <strong>{fromName} → {toName}</strong>.
+              Try <strong>Pune → Ahmedabad</strong>, <strong>Mumbai → Goa</strong>, or add one in{' '}
+              <strong>List Vehicle</strong>!
             </div>
           ) : (
             displayedVehicles.map((bus) => {
-              const Icon = ModeIcon(bus.mode);
               const isSelected = selectedBus?.id === bus.id;
               return (
                 <div
@@ -547,7 +592,7 @@ export default function BookingPage() {
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="p-1.5 rounded-lg bg-teal-100 text-teal-700">
-                          <Icon className="w-3.5 h-3.5" />
+                          <CatIcon className="w-3.5 h-3.5" />
                         </span>
                         <span className="font-bold text-slate-900 text-sm">{bus.bus_name}</span>
                         {bus.is_tatkal && (
@@ -603,7 +648,6 @@ export default function BookingPage() {
           )}
         </div>
 
-        {/* Right: Dynamic Seat / Berth Map */}
         <div className="lg:col-span-7">
           {selectedBus ? (
             <SeatGrid
@@ -620,7 +664,8 @@ export default function BookingPage() {
             />
           ) : (
             <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-slate-500 text-sm">
-              Select a train, bus, flight, or travels vehicle to view its live seat/berth layout.
+              Select a {currentCat.label.slice(0, -1).toLowerCase()} from the left to view its
+              real-time seat/berth map.
             </div>
           )}
         </div>
@@ -635,6 +680,7 @@ export default function BookingPage() {
         confirming={confirming}
         lastReceipt={lastReceipt}
         cancellationPolicy={policies.cancellation_policy}
+        userEmail={user?.email}
       />
     </div>
   );
