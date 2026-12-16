@@ -422,6 +422,20 @@ async function holdSeat(req, res) {
   }
 
   try {
+    // Layer 1 (Fast Path): Acquire atomic Redis Lua lock FIRST so 99% of losing race requests
+    // are rejected in-memory without hammering PostgreSQL connection pool
+    const holdTtl = 300;
+    const allKeys = [];
+    for (const sid of seatIds) {
+      allKeys.push(...getHoldKeys(sid, fromOrder, toOrder, travelDate));
+    }
+
+    const acquired = await redis.eval(HOLD_LEGS_LUA, allKeys.length, ...allKeys, userId, holdTtl);
+    if (acquired !== 1) {
+      return res.status(409).json({ error: 'Seat is currently held by another user for an overlapping leg.' });
+    }
+
+    // Layer 2: Verify seat metadata & confirmed PostgreSQL bookings (only winners reach here)
     const [seatsRes, overlapRes, policies] = await Promise.all([
       db.query(
         `SELECT s.id, s.seat_number, s.bus_id, b.price_per_leg, b.bus_number, b.bus_name, b.mode
@@ -444,21 +458,17 @@ async function holdSeat(req, res) {
     ]);
 
     if (seatsRes.rows.length !== seatIds.length) {
+      await redis.del(...allKeys).catch(() => {});
       return res.status(404).json({ error: 'One or more seats not found.' });
     }
     if (overlapRes.rows.length > 0) {
+      await redis.del(...allKeys).catch(() => {});
       return res.status(409).json({ error: 'One or more selected seats are already booked for an overlapping leg.' });
     }
 
-    const holdTtl = Number(policies.hold_ttl_seconds || 300);
-    const allKeys = [];
-    for (const sid of seatIds) {
-      allKeys.push(...getHoldKeys(sid, fromOrder, toOrder, travelDate));
-    }
-
-    const acquired = await redis.eval(HOLD_LEGS_LUA, allKeys.length, ...allKeys, userId, holdTtl);
-    if (acquired !== 1) {
-      return res.status(409).json({ error: 'Seat is currently held by another user for an overlapping leg.' });
+    const policyTtl = Number(policies.hold_ttl_seconds || 300);
+    if (policyTtl !== holdTtl) {
+      await Promise.all(allKeys.map((k) => redis.expire(k, policyTtl)));
     }
 
     const firstSeat = seatsRes.rows[0];
@@ -468,7 +478,7 @@ async function holdSeat(req, res) {
     const gstAmount = Math.round((baseFare * Number(policies.gst_percent || 0)) / 100);
     const grandTotal = baseFare + convenienceFee + gstAmount;
 
-    const expiresAt = Date.now() + holdTtl * 1000;
+    const expiresAt = Date.now() + policyTtl * 1000;
     const io = req.app.get('io');
     if (io) {
       for (const s of seatsRes.rows) {
@@ -500,7 +510,7 @@ async function holdSeat(req, res) {
       fromOrder,
       toOrder,
       userId,
-      ttlSeconds: holdTtl,
+      ttlSeconds: policyTtl,
       expiresAt,
       baseFare,
       convenienceFee,
