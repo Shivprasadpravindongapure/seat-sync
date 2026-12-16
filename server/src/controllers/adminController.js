@@ -3,7 +3,7 @@ const { generateSeatsForVehicle } = require('../utils/seatGenerator');
 
 async function getAdminOverview(req, res) {
   try {
-    const [routesRes, stationsRes, busesRes, policiesRes, statsRes] = await Promise.all([
+    const [routesRes, stationsRes, busesRes, policiesRes, statsRes, bookingsRes] = await Promise.all([
       db.query('SELECT * FROM routes ORDER BY id ASC'),
       db.query('SELECT * FROM stations ORDER BY route_id ASC, stop_order ASC'),
       db.query(
@@ -15,10 +15,21 @@ async function getAdminOverview(req, res) {
       db.query('SELECT * FROM policies ORDER BY id ASC'),
       db.query(
         `SELECT
-           COUNT(*)::int AS total_bookings,
-           COALESCE(SUM(amount), 0)::numeric AS total_revenue
-         FROM bookings
-         WHERE status = 'CONFIRMED'`
+           COUNT(*) FILTER (WHERE status = 'CONFIRMED')::int AS total_bookings,
+           COUNT(*) FILTER (WHERE status = 'CANCELLED')::int AS cancelled_bookings,
+           COALESCE(SUM(amount) FILTER (WHERE status = 'CONFIRMED'), 0)::numeric AS total_revenue
+         FROM bookings`
+      ),
+      db.query(
+        `SELECT b.id, b.pnr, b.user_id, b.travel_date, b.amount, b.payment_method, b.payment_id,
+                b.status, b.refund_amount, b.created_at, s.seat_number,
+                bu.bus_number, bu.bus_name, bu.mode, r.name AS route_name
+         FROM bookings b
+         JOIN seats s ON s.id = b.seat_id
+         JOIN buses bu ON bu.id = b.bus_id
+         JOIN routes r ON r.id = bu.route_id
+         ORDER BY b.created_at DESC
+         LIMIT 50`
       ),
     ]);
 
@@ -28,6 +39,7 @@ async function getAdminOverview(req, res) {
       buses: busesRes.rows,
       policies: policiesRes.rows,
       stats: statsRes.rows[0],
+      recentBookings: bookingsRes.rows,
     });
   } catch (err) {
     console.error('[Admin:overview] Error:', err.message);
