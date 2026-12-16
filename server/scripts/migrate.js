@@ -7,25 +7,24 @@ async function migrate() {
   const sqlPath = path.join(__dirname, '..', 'src', 'sql', 'init.sql');
   const sql = fs.readFileSync(sqlPath, 'utf8');
 
-  console.log('[Migrate] Checking schema version and applying init.sql...');
+  console.log('[Migrate] Checking schema version and applying init.sql (v3)...');
   const client = await pool.connect();
   try {
-    // Upgrade cleanly from v1 schema if buses table does not exist yet
-    const { rows: busTable } = await client.query(
-      "SELECT to_regclass('public.buses') AS exists"
-    );
-    if (!busTable[0].exists) {
-      console.log('[Migrate] Upgrading v1 tables to v2 multi-bus schema...');
-      await client.query('DROP TABLE IF EXISTS bookings, seats, stations CASCADE');
+    const { rows: colCheck } = await client.query(`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'buses' AND column_name = 'layout_type'
+    `);
+    if (colCheck.length === 0) {
+      console.log('[Migrate] Upgrading tables to v3 multi-mode schema...');
+      await client.query('DROP TABLE IF EXISTS bookings, seats, buses, stations, routes CASCADE');
     }
 
     await client.query(sql);
     const { rows: routes } = await client.query('SELECT COUNT(*)::int AS count FROM routes');
     const { rows: buses } = await client.query('SELECT COUNT(*)::int AS count FROM buses');
-    const { rows: stations } = await client.query('SELECT COUNT(*)::int AS count FROM stations');
     const { rows: seats } = await client.query('SELECT COUNT(*)::int AS count FROM seats');
     console.log(
-      `[Migrate] Success! Routes: ${routes[0].count}, Buses: ${buses[0].count}, Stations: ${stations[0].count}, Seats: ${seats[0].count}`
+      `[Migrate] Success! Routes: ${routes[0].count}, Vehicles: ${buses[0].count}, Seats: ${seats[0].count}`
     );
   } finally {
     client.release();
