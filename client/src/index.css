@@ -4,23 +4,39 @@
 
 @layer base {
   body {
-    background-color: #020617;
-    color: #f1f5f9;
+    background-color: #f8fafc;
+    color: #0f172a;
   }
 }
 
-/* Custom subtle scrollbars */
+@keyframes travelMove {
+  0% {
+    transform: translateX(-10%);
+  }
+  50% {
+    transform: translateX(110%);
+  }
+  100% {
+    transform: translateX(-10%);
+  }
+}
+
+.animate-travel-track {
+  animation: travelMove 2.2s ease-in-out infinite;
+}
+
+/* Clean subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: #f1f5f9;
 }
 ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #cbd5e1;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #94a3b8;
 }

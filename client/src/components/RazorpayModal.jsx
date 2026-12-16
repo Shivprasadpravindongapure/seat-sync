@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { X, ShieldCheck, Smartphone, CreditCard, Landmark, Wallet, Loader2, Lock } from 'lucide-react';
+import {
+  X,
+  ShieldCheck,
+  Smartphone,
+  CreditCard,
+  Landmark,
+  Wallet,
+  Loader2,
+  Lock,
+  QrCode,
+} from 'lucide-react';
 
 export default function RazorpayModal({
   open,
@@ -24,25 +34,25 @@ export default function RazorpayModal({
       const paymentId = `pay_${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
       setProcessing(false);
       onSuccess({ paymentMethod: method, paymentId });
-    }, 1100);
+    }, 1000);
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
       <div className="w-full max-w-md bg-white text-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
-        {/* Razorpay-style Header */}
-        <div className="bg-gradient-to-r from-indigo-700 to-blue-600 p-5 text-white flex items-center justify-between">
+        {/* Header */}
+        <div className="bg-gradient-to-r from-teal-600 to-emerald-600 p-5 text-white flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-white/20 flex items-center justify-center font-bold text-sm">
                 S
               </div>
               <span className="font-bold text-base">SeatSync Pay</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-100 border border-emerald-300/30">
-                Razorpay Test
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 text-white font-medium">
+                Razorpay Test Mode
               </span>
             </div>
-            <p className="text-xs text-blue-100 mt-1">
+            <p className="text-xs text-teal-50 mt-1">
               {busName} ({busNumber}) • Seat {seatNumber}
             </p>
           </div>
@@ -52,17 +62,17 @@ export default function RazorpayModal({
               type="button"
               onClick={onClose}
               disabled={processing}
-              className="text-xs text-blue-100 hover:text-white inline-flex items-center gap-1 mt-1"
+              className="text-xs text-teal-100 hover:text-white inline-flex items-center gap-1 mt-1"
             >
               <X className="w-3.5 h-3.5" /> Cancel
             </button>
           </div>
         </div>
 
-        {/* Payment Method Tabs */}
+        {/* Method Tabs */}
         <div className="grid grid-cols-4 border-b border-slate-200 bg-slate-50 text-xs font-semibold">
           {[
-            { id: 'UPI', label: 'UPI', icon: Smartphone },
+            { id: 'UPI', label: 'UPI / QR', icon: Smartphone },
             { id: 'CARD', label: 'Card', icon: CreditCard },
             { id: 'NETBANKING', label: 'Bank', icon: Landmark },
             { id: 'WALLET', label: 'Wallet', icon: Wallet },
@@ -75,7 +85,7 @@ export default function RazorpayModal({
                 onClick={() => setMethod(item.id)}
                 className={`flex flex-col items-center gap-1 py-3 border-b-2 transition-colors ${
                   method === item.id
-                    ? 'border-indigo-600 text-indigo-700 bg-white'
+                    ? 'border-teal-600 text-teal-700 bg-white'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
@@ -88,20 +98,28 @@ export default function RazorpayModal({
 
         <form onSubmit={handlePay} className="p-5 space-y-4">
           {method === 'UPI' && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                UPI ID / VPA
-              </label>
-              <input
-                type="text"
-                required
-                value={upiId}
-                onChange={(e) => setUpiId(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <p className="text-[11px] text-slate-500 mt-1.5">
-                Instant UPI Intent / Collect simulation
-              </p>
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="w-16 h-16 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-800 shrink-0">
+                  <QrCode className="w-12 h-12" />
+                </div>
+                <div className="text-xs text-slate-600">
+                  <div className="font-bold text-slate-800">Scan UPI QR or Enter VPA</div>
+                  <div className="mt-0.5">Supports GPay, PhonePe, Paytm, BHIM</div>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  UPI ID / VPA
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
             </div>
           )}
 
@@ -164,12 +182,12 @@ export default function RazorpayModal({
           <button
             type="submit"
             disabled={processing}
-            className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-70 text-white font-semibold text-sm shadow-lg transition-all"
+            className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-70 text-white font-semibold text-sm shadow-lg transition-all"
           >
             {processing ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Authorizing with Bank...</span>
+                <span>Verifying Payment...</span>
               </>
             ) : (
               <>
