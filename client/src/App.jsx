@@ -7,6 +7,8 @@ import LoginPage from './pages/LoginPage';
 import AdminLoginPage from './pages/AdminLoginPage';
 import AdminPage from './pages/AdminPage';
 import BookingPage from './pages/BookingPage';
+import TicketsPage from './pages/TicketsPage';
+import PartnerPage from './pages/PartnerPage';
 import SimulatorPage from './pages/SimulatorPage';
 import AuditLogPage from './pages/AuditLogPage';
 
@@ -15,7 +17,7 @@ function ProtectedLayout({ children, adminOnly = false }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-400 text-sm">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-slate-500 text-sm">
         Verifying session...
       </div>
     );
@@ -30,7 +32,7 @@ function ProtectedLayout({ children, adminOnly = false }) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-slate-50 text-slate-900">
       <Navbar />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">{children}</main>
     </div>
@@ -58,6 +60,22 @@ export default function App() {
               element={
                 <ProtectedLayout>
                   <BookingPage />
+                </ProtectedLayout>
+              }
+            />
+            <Route
+              path="/tickets"
+              element={
+                <ProtectedLayout>
+                  <TicketsPage />
+                </ProtectedLayout>
+              }
+            />
+            <Route
+              path="/partner"
+              element={
+                <ProtectedLayout>
+                  <PartnerPage />
                 </ProtectedLayout>
               }
             />

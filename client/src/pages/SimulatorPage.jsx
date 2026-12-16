@@ -18,8 +18,8 @@ export default function SimulatorPage() {
   const loadData = async () => {
     try {
       const [stRes, seatRes] = await Promise.all([
-        api.get('/stations'),
-        api.get(`/seats?from=${fromOrder}&to=${toOrder}`),
+        api.get('/stations?routeId=1'),
+        api.get(`/seats?busId=1&from=${fromOrder}&to=${toOrder}`),
       ]);
       setStations(stRes.data.stations || []);
       const avail = (seatRes.data.seats || []).filter((s) => s.status === 'AVAILABLE');
@@ -91,15 +91,15 @@ export default function SimulatorPage() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 shadow-xl">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
         <div className="flex items-center gap-3 mb-2">
-          <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+          <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
             <Zap className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-white">Concurrency Stress-Test Simulator</h1>
-            <p className="text-xs text-slate-400">
-              Fire simultaneous <code className="text-indigo-300">Promise.all()</code> requests
+            <h1 className="text-xl font-bold text-slate-900">Concurrency Stress-Test Simulator</h1>
+            <p className="text-xs text-slate-500">
+              Fire simultaneous <code className="text-teal-700">Promise.all()</code> requests
               against the Redis Lua atomic lock engine.
             </p>
           </div>
@@ -107,11 +107,11 @@ export default function SimulatorPage() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">Target Seat</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1.5">Target Seat</label>
             <select
               value={selectedSeatId}
               onChange={(e) => setSelectedSeatId(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700/80 text-sm text-white"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900"
             >
               {seats.length === 0 ? (
                 <option value="">No available seats</option>
@@ -126,7 +126,7 @@ export default function SimulatorPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">From Station</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1.5">From Station</label>
             <select
               value={fromOrder}
               onChange={(e) => {
@@ -134,7 +134,7 @@ export default function SimulatorPage() {
                 setFromOrder(v);
                 if (v >= toOrder) setToOrder(v + 1);
               }}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700/80 text-sm text-white"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900"
             >
               {stations.slice(0, -1).map((st) => (
                 <option key={st.id} value={st.stop_order}>
@@ -145,11 +145,11 @@ export default function SimulatorPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">To Station</label>
+            <label className="block text-xs font-semibold text-slate-600 mb-1.5">To Station</label>
             <select
               value={toOrder}
               onChange={(e) => setToOrder(Number(e.target.value))}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700/80 text-sm text-white"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900"
             >
               {stations.map((st) => (
                 <option key={st.id} value={st.stop_order} disabled={st.stop_order <= fromOrder}>
@@ -160,7 +160,7 @@ export default function SimulatorPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold text-slate-600 mb-1.5">
               Simultaneous Users
             </label>
             <div className="grid grid-cols-3 gap-2">
@@ -171,8 +171,8 @@ export default function SimulatorPage() {
                   onClick={() => setConcurrency(level)}
                   className={`py-2.5 rounded-xl text-xs font-mono font-bold border transition-all ${
                     concurrency === level
-                      ? 'bg-indigo-600 border-indigo-500 text-white'
-                      : 'bg-slate-950 border-slate-700/80 text-slate-400 hover:text-white'
+                      ? 'bg-teal-600 border-teal-600 text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-teal-400'
                   }`}
                 >
                   {level}x
@@ -187,7 +187,7 @@ export default function SimulatorPage() {
             type="button"
             disabled={running || !selectedSeatId}
             onClick={fireConcurrentRequests}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-600/25 transition-all"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-bold text-sm shadow-md transition-all"
           >
             <Play className="w-4 h-4" />
             <span>
@@ -201,46 +201,46 @@ export default function SimulatorPage() {
 
       {results && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5">
-            <div className="text-xs text-slate-400 uppercase tracking-wider">Total Requests</div>
-            <div className="text-3xl font-mono font-bold text-white mt-2">{results.total}</div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+            <div className="text-xs text-slate-500 uppercase tracking-wider">Total Requests</div>
+            <div className="text-3xl font-mono font-bold text-slate-900 mt-2">{results.total}</div>
           </div>
 
-          <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-2xl p-5">
-            <div className="flex items-center gap-2 text-xs text-emerald-300 uppercase tracking-wider">
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5">
+            <div className="flex items-center gap-2 text-xs text-emerald-700 uppercase tracking-wider font-semibold">
               <CheckCircle2 className="w-4 h-4" />
               <span>Winners (200 OK)</span>
             </div>
-            <div className="text-3xl font-mono font-bold text-emerald-400 mt-2">
+            <div className="text-3xl font-mono font-bold text-emerald-700 mt-2">
               {results.winners}
             </div>
           </div>
 
-          <div className="bg-amber-950/30 border border-amber-500/30 rounded-2xl p-5">
-            <div className="flex items-center gap-2 text-xs text-amber-300 uppercase tracking-wider">
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5">
+            <div className="flex items-center gap-2 text-xs text-amber-800 uppercase tracking-wider font-semibold">
               <ShieldAlert className="w-4 h-4" />
               <span>Clean 409 Conflicts</span>
             </div>
-            <div className="text-3xl font-mono font-bold text-amber-400 mt-2">
+            <div className="text-3xl font-mono font-bold text-amber-700 mt-2">
               {results.conflicts}
             </div>
           </div>
 
-          <div className="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-5">
-            <div className="flex items-center gap-2 text-xs text-rose-300 uppercase tracking-wider">
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-5">
+            <div className="flex items-center gap-2 text-xs text-rose-700 uppercase tracking-wider font-semibold">
               <ServerCrash className="w-4 h-4" />
               <span>5xx Server Errors</span>
             </div>
-            <div className="text-3xl font-mono font-bold text-rose-400 mt-2">{results.errors}</div>
+            <div className="text-3xl font-mono font-bold text-rose-700 mt-2">{results.errors}</div>
           </div>
 
-          <div className="bg-indigo-950/30 border border-indigo-500/30 rounded-2xl p-5">
-            <div className="flex items-center gap-2 text-xs text-indigo-300 uppercase tracking-wider">
+          <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-5">
+            <div className="flex items-center gap-2 text-xs text-indigo-700 uppercase tracking-wider font-semibold">
               <Gauge className="w-4 h-4" />
               <span>p95 / Avg Latency</span>
             </div>
-            <div className="text-2xl font-mono font-bold text-indigo-300 mt-2">
-              {results.p95Ms}ms <span className="text-sm text-slate-400">/ {results.avgMs}ms</span>
+            <div className="text-2xl font-mono font-bold text-indigo-700 mt-2">
+              {results.p95Ms}ms <span className="text-sm text-slate-500">/ {results.avgMs}ms</span>
             </div>
           </div>
         </div>
