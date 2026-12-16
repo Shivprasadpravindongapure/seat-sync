@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone VARCHAR(20) UNIQUE,
   email VARCHAR(255) UNIQUE,
   name VARCHAR(120),
+  password_hash VARCHAR(255),
   created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 

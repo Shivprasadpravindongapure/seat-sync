@@ -235,6 +235,89 @@ async function googleSignIn(req, res) {
   }
 }
 
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, key] = storedHash.split(':');
+  const keyBuf = Buffer.from(key, 'hex');
+  const derivedBuf = crypto.scryptSync(password, salt, 64);
+  if (keyBuf.length !== derivedBuf.length) return false;
+  return crypto.timingSafeEqual(keyBuf, derivedBuf);
+}
+
+async function registerEmail(req, res) {
+  const name = String(req.body.name || '').trim().slice(0, 120);
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const password = String(req.body.password || '');
+
+  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 6) {
+    return res.status(400).json({
+      error: 'Valid name, email, and password (min 6 characters) are required.',
+    });
+  }
+
+  try {
+    const existing = await db.query('SELECT id, password_hash FROM users WHERE email = $1', [email]);
+    if (existing.rows.length > 0 && existing.rows[0].password_hash) {
+      return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+    }
+
+    const pwHash = hashPassword(password);
+    const { rows } = await db.query(
+      `INSERT INTO users (email, name, password_hash)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (email) DO UPDATE
+         SET name = COALESCE(NULLIF($2, ''), users.name),
+             password_hash = COALESCE(users.password_hash, $3)
+       RETURNING id, phone, email, name, created_at`,
+      [email, name, pwHash]
+    );
+
+    const user = { ...rows[0], role: 'user' };
+    const token = signToken(user);
+    setAuthCookie(res, token);
+
+    return res.status(201).json({ success: true, token, user });
+  } catch (err) {
+    console.error('[Auth:registerEmail] Error:', err.message);
+    return res.status(500).json({ error: 'Registration failed.' });
+  }
+}
+
+async function loginEmail(req, res) {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const password = String(req.body.password || '');
+
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required.' });
+  }
+
+  try {
+    const { rows } = await db.query(
+      'SELECT id, phone, email, name, password_hash, created_at FROM users WHERE email = $1',
+      [email]
+    );
+    if (rows.length === 0 || !verifyPassword(password, rows[0].password_hash)) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    const { password_hash, ...safeUser } = rows[0];
+    const user = { ...safeUser, role: 'user' };
+    const token = signToken(user);
+    setAuthCookie(res, token);
+
+    return res.json({ success: true, token, user });
+  } catch (err) {
+    console.error('[Auth:loginEmail] Error:', err.message);
+    return res.status(500).json({ error: 'Login failed.' });
+  }
+}
+
 async function adminLogin(req, res) {
   const adminId = String(req.body.adminId || '').trim();
   const password = String(req.body.password || '');
@@ -291,6 +374,8 @@ module.exports = {
   sendOtp,
   verifyOtp,
   googleSignIn,
+  registerEmail,
+  loginEmail,
   adminLogin,
   demoToken,
   getMe,

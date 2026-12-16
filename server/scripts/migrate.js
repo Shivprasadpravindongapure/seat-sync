@@ -20,6 +20,7 @@ async function migrate() {
     }
 
     await client.query(sql);
+    await client.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)');
     const { rows: routes } = await client.query('SELECT COUNT(*)::int AS count FROM routes');
     const { rows: buses } = await client.query('SELECT COUNT(*)::int AS count FROM buses');
     const { rows: seats } = await client.query('SELECT COUNT(*)::int AS count FROM seats');

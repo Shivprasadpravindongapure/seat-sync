@@ -60,6 +60,8 @@ export default function BookingPage() {
   const [toName, setToName] = useState('Ahmedabad');
   const [travelDate, setTravelDate] = useState(today);
   const [activeCategory, setActiveCategory] = useState('TRAIN');
+  const [trainQuota, setTrainQuota] = useState('GN'); // GN | TQ | LD | SS
+  const [selectedClass, setSelectedClass] = useState('3A'); // SL | 3A | 2A | 1A | CC
   const [sortFilter, setSortFilter] = useState('DEFAULT');
 
   const [buses, setBuses] = useState([]);
@@ -276,6 +278,8 @@ export default function BookingPage() {
         convenienceFee: res.data.convenienceFee,
         gstAmount: res.data.gstAmount,
         amount: res.data.amount,
+        coachClass: activeCategory === 'TRAIN' ? selectedClass : null,
+        quota: activeCategory === 'TRAIN' ? trainQuota : null,
         expiresAt: res.data.expiresAt,
         idempotencyKey: `pay-${res.data.seatIds.join('-')}-${res.data.fromOrder}-${res.data.toOrder}-${crypto.randomUUID()}`,
       });
@@ -322,6 +326,10 @@ export default function BookingPage() {
           droppingPoint: paymentInfo.droppingPoint || activeHold.droppingPoint,
           passengerDetails: paymentInfo.passengerDetails,
           contactEmail: paymentInfo.contactEmail,
+          coachClass: paymentInfo.coachClass,
+          quota: paymentInfo.quota,
+          insuranceOpted: paymentInfo.insuranceOpted,
+          promoCode: paymentInfo.promoCode,
           paymentMethod: paymentInfo.paymentMethod || 'UPI',
           paymentId: paymentInfo.paymentId,
         },
@@ -358,6 +366,10 @@ export default function BookingPage() {
         droppingPoint: extra.droppingPoint || activeHold.droppingPoint,
         passengerDetails: extra.passengerDetails,
         contactEmail: extra.contactEmail,
+        coachClass: extra.coachClass,
+        quota: extra.quota,
+        insuranceOpted: extra.insuranceOpted,
+        promoCode: extra.promoCode,
         paymentMethod: 'UPI',
         paymentId: `pay_dc_${Date.now().toString(36)}`,
       };
@@ -534,6 +546,65 @@ export default function BookingPage() {
             </button>
           </div>
         </div>
+
+        {/* IRCTC Train Quota Bar */}
+        {activeCategory === 'TRAIN' && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-teal-100 mr-1">
+              IRCTC Quota:
+            </span>
+            {[
+              { id: 'GN', label: 'General (GN)' },
+              { id: 'TQ', label: '⚡ Tatkal (TQ)' },
+              { id: 'LD', label: 'Ladies (LD)' },
+              { id: 'SS', label: 'Senior Citizen (SS)' },
+            ].map((q) => (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => setTrainQuota(q.id)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                  trainQuota === q.id
+                    ? 'bg-white text-teal-800 shadow-sm'
+                    : 'bg-teal-900/35 text-teal-50 hover:bg-white/15'
+                }`}
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ConfirmTkt Offers / Promo Ads Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-gradient-to-r from-teal-50 to-emerald-50 border border-teal-200 rounded-2xl px-4 py-3 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] font-bold uppercase text-teal-700">Offer • FIRST50</div>
+            <div className="text-xs font-bold text-slate-900">Flat ₹50 OFF on Booking</div>
+          </div>
+          <span className="px-2 py-1 rounded-lg bg-white border border-teal-200 font-mono text-[11px] font-bold text-teal-700">
+            FIRST50
+          </span>
+        </div>
+        <div className="bg-gradient-to-r from-indigo-50 to-violet-50 border border-indigo-200 rounded-2xl px-4 py-3 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] font-bold uppercase text-indigo-700">Tatkal • TATKAL0</div>
+            <div className="text-xs font-bold text-slate-900">Zero Convenience Fee</div>
+          </div>
+          <span className="px-2 py-1 rounded-lg bg-white border border-indigo-200 font-mono text-[11px] font-bold text-indigo-700">
+            TATKAL0
+          </span>
+        </div>
+        <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-2xl px-4 py-3 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] font-bold uppercase text-amber-800">IRCTC Guarantee</div>
+            <div className="text-xs font-bold text-slate-900">Split-Seat & Live Waitlist</div>
+          </div>
+          <span className="px-2 py-1 rounded-lg bg-white border border-amber-200 font-mono text-[11px] font-bold text-amber-700">
+            0% Dupes
+          </span>
+        </div>
       </div>
 
       {/* Quick Sort & Filter Pills */}
@@ -642,6 +713,69 @@ export default function BookingPage() {
                       {bus.pickup_point} → {bus.dropping_point}
                     </span>
                   </div>
+
+                  {/* IRCTC Train Running Days & Class Selector Pills */}
+                  {activeCategory === 'TRAIN' && (
+                    <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-2">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="text-slate-400 font-semibold">Runs On:</span>
+                        <div className="flex gap-1 font-mono font-bold">
+                          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, idx) => (
+                            <span key={idx} className="text-emerald-600">
+                              {d}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[
+                          { code: 'SL', mult: 1 },
+                          { code: '3A', mult: 1.8 },
+                          { code: '2A', mult: 2.6 },
+                          { code: 'CC', mult: 1.4 },
+                        ].map((cls) => {
+                          const clsFare =
+                            Math.round(bus.segment_fare * cls.mult) +
+                            (trainQuota === 'TQ' ? 150 : 0);
+                          const isClsSelected = isSelected && selectedClass === cls.code;
+                          return (
+                            <button
+                              key={cls.code}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedBus(bus);
+                                setSelectedClass(cls.code);
+                              }}
+                              className={`p-1.5 rounded-xl border text-left transition-all ${
+                                isClsSelected
+                                  ? 'bg-teal-600 text-white border-teal-600'
+                                  : 'bg-slate-50 text-slate-800 border-slate-200 hover:border-teal-400'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-[10px] font-bold">
+                                <span>{cls.code}</span>
+                                <span>₹{clsFare}</span>
+                              </div>
+                              <div
+                                className={`text-[9px] font-mono mt-0.5 ${
+                                  isClsSelected
+                                    ? 'text-teal-100'
+                                    : bus.available_seats > 0
+                                    ? 'text-emerald-700'
+                                    : 'text-amber-600'
+                                }`}
+                              >
+                                {bus.available_seats > 0
+                                  ? `AVL ${bus.available_seats}`
+                                  : `WL ${bus.waitlist_count}`}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })

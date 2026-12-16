@@ -139,14 +139,26 @@ async function confirmBooking(req, res) {
       }
 
       const numLegs = toOrder - fromOrder;
-      const convenienceFee = Number(policies.convenience_fee || 0);
+      const convenienceFee =
+        String(req.body.promoCode || '').toUpperCase() === 'TATKAL0'
+          ? 0
+          : Number(policies.convenience_fee || 0);
       const gstPercent = Number(policies.gst_percent || 0);
+      const classMultipliers = { SL: 1, '3A': 1.8, '2A': 2.6, '1A': 4.0, CC: 1.4 };
+      const classMult = classMultipliers[String(req.body.coachClass || '').toUpperCase()] || 1;
+      const quotaSurcharge = String(req.body.quota || '').toUpperCase() === 'TQ' ? 150 : 0;
+      const insuranceFee = req.body.insuranceOpted ? 1 : 0;
+      const promoDiscount =
+        String(req.body.promoCode || '').toUpperCase() === 'FIRST50' ? 50 : 0;
 
       for (let i = 0; i < seatLockRes.rows.length; i += 1) {
         const seatRow = seatLockRes.rows[i];
-        const perSeatBase = numLegs * Number(seatRow.price_per_leg);
+        const perSeatBase = Math.round(numLegs * Number(seatRow.price_per_leg) * classMult) + quotaSurcharge;
         const perSeatGst = Math.round((perSeatBase * gstPercent) / 100);
-        const perSeatTotal = perSeatBase + (i === 0 ? convenienceFee : 0) + perSeatGst;
+        const perSeatTotal = Math.max(
+          1,
+          perSeatBase + (i === 0 ? convenienceFee - promoDiscount : 0) + perSeatGst + insuranceFee
+        );
         const rowIdemKey = seatIds.length === 1 ? idemKeyStr : `${idemKeyStr}::${seatRow.id}`;
         const pnr = generatePnr();
 

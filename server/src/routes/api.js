@@ -20,6 +20,8 @@ router.get('/auth/config', authController.getAuthConfig);
 router.post('/auth/send-otp', authController.sendOtp);
 router.post('/auth/verify-otp', authController.verifyOtp);
 router.post('/auth/google', authController.googleSignIn);
+router.post('/auth/register', authController.registerEmail);
+router.post('/auth/login', authController.loginEmail);
 router.post('/auth/admin-login', authController.adminLogin);
 router.post('/auth/demo-token', authController.demoToken);
 router.post('/auth/logout', authController.logout);

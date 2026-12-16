@@ -32,6 +32,9 @@ export default function HoldTimerModal({
   const [boardingChoice, setBoardingChoice] = useState('');
   const [droppingChoice, setDroppingChoice] = useState('');
   const [passengers, setPassengers] = useState([]);
+  const [insuranceOpted, setInsuranceOpted] = useState(true);
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState('');
 
   useEffect(() => {
     if (!hold) return;
@@ -50,6 +53,7 @@ export default function HoldTimerModal({
         name: idx === 0 ? 'Aarav Sharma' : '',
         age: idx === 0 ? '26' : '24',
         gender: 'Male',
+        berthPreference: 'No Preference',
       }))
     );
 
@@ -75,6 +79,19 @@ export default function HoldTimerModal({
 
   const isPassengerFormValid = passengers.every(
     (p) => p.name.trim().length >= 2 && Number(p.age) > 0
+  );
+
+  const classMultipliers = { SL: 1, '3A': 1.8, '2A': 2.6, '1A': 4.0, CC: 1.4 };
+  const classMult = classMultipliers[hold.coachClass] || 1;
+  const quotaSurcharge = hold.quota === 'TQ' ? 150 * passengers.length : 0;
+  const computedBaseFare = Math.round((hold.baseFare || 0) * classMult) + quotaSurcharge;
+  const computedConvFee = appliedPromo === 'TATKAL0' ? 0 : hold.convenienceFee || 0;
+  const computedGst = Math.round(computedBaseFare * 0.05);
+  const insuranceFee = insuranceOpted ? passengers.length : 0;
+  const promoDiscount = appliedPromo === 'FIRST50' ? 50 : 0;
+  const finalAmount = Math.max(
+    1,
+    computedBaseFare + computedConvFee + computedGst + insuranceFee - promoDiscount
   );
 
   const boardingOptions = [
@@ -238,6 +255,18 @@ export default function HoldTimerModal({
                           ))}
                         </div>
                       </div>
+                      <select
+                        value={p.berthPreference}
+                        onChange={(e) => updatePassenger(idx, 'berthPreference', e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700"
+                      >
+                        <option value="No Preference">Berth Preference: No Preference</option>
+                        <option value="Lower (LB)">Lower Berth (LB)</option>
+                        <option value="Middle (MB)">Middle Berth (MB)</option>
+                        <option value="Upper (UB)">Upper Berth (UB)</option>
+                        <option value="Side Lower (SL)">Side Lower (SL)</option>
+                        <option value="Side Upper (SU)">Side Upper (SU)</option>
+                      </select>
                     </div>
                   ))}
 
@@ -257,21 +286,70 @@ export default function HoldTimerModal({
                   </div>
                 </div>
 
+                {/* Travel Insurance & Promo Code */}
+                <div className="mt-4 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={insuranceOpted}
+                      onChange={(e) => setInsuranceOpted(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-teal-600"
+                    />
+                    <span>
+                      <strong className="text-slate-800">IRCTC Travel Insurance (₹1/passenger)</strong>
+                      <div className="text-[11px] text-slate-500">
+                        Up to ₹10 Lakhs accidental cover during journey
+                      </div>
+                    </span>
+                  </label>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={promoInput}
+                      onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                      placeholder="Promo: FIRST50 or TATKAL0"
+                      className="flex-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-mono uppercase"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAppliedPromo(promoInput.trim().toUpperCase())}
+                      className="px-3 py-1.5 rounded-lg bg-teal-600 text-white font-bold text-xs"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+
                 {/* Fare Breakdown */}
                 <div className="mt-4 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-1.5 text-xs">
                   <div className="flex justify-between text-slate-600">
-                    <span>Base Fare ({passengers.length} seat{passengers.length > 1 ? 's' : ''})</span>
-                    <span className="font-mono">₹{hold.baseFare}</span>
+                    <span>
+                      Base Fare ({passengers.length} seat{passengers.length > 1 ? 's' : ''}
+                      {hold.coachClass ? ` • ${hold.coachClass}` : ''}
+                      {hold.quota ? ` • ${hold.quota}` : ''})
+                    </span>
+                    <span className="font-mono">₹{computedBaseFare}</span>
                   </div>
                   <div className="flex justify-between text-slate-600">
                     <span>Convenience Fee + GST</span>
-                    <span className="font-mono">
-                      ₹{(hold.convenienceFee || 0) + (hold.gstAmount || 0)}
-                    </span>
+                    <span className="font-mono">₹{computedConvFee + computedGst}</span>
                   </div>
+                  {insuranceOpted && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Travel Insurance</span>
+                      <span className="font-mono">₹{insuranceFee}</span>
+                    </div>
+                  )}
+                  {promoDiscount > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-semibold">
+                      <span>Promo ({appliedPromo})</span>
+                      <span className="font-mono">-₹{promoDiscount}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-sm pt-1.5 border-t border-slate-200">
                     <span className="font-bold text-slate-900">Grand Total</span>
-                    <span className="font-mono text-lg font-bold text-teal-700">₹{hold.amount}</span>
+                    <span className="font-mono text-lg font-bold text-teal-700">₹{finalAmount}</span>
                   </div>
                 </div>
               </>
@@ -372,7 +450,7 @@ export default function HoldTimerModal({
                     ? 'Enter Passenger Name(s) to Continue'
                     : confirming
                     ? 'Confirming...'
-                    : `Proceed to Pay ₹${hold.amount}`}
+                    : `Proceed to Pay ₹${finalAmount}`}
                 </span>
               </button>
 
@@ -385,6 +463,10 @@ export default function HoldTimerModal({
                     contactEmail,
                     boardingPoint: boardingChoice,
                     droppingPoint: droppingChoice,
+                    coachClass: hold.coachClass,
+                    quota: hold.quota,
+                    insuranceOpted,
+                    promoCode: appliedPromo,
                   })
                 }
                 className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 border border-indigo-200 font-semibold text-xs transition-all"
@@ -409,7 +491,7 @@ export default function HoldTimerModal({
 
       <RazorpayModal
         open={showGateway}
-        amount={hold.amount}
+        amount={finalAmount}
         busName={hold.busName}
         busNumber={hold.busNumber}
         seatNumber={hold.seatNumber}
@@ -422,6 +504,10 @@ export default function HoldTimerModal({
             contactEmail,
             boardingPoint: boardingChoice,
             droppingPoint: droppingChoice,
+            coachClass: hold.coachClass,
+            quota: hold.quota,
+            insuranceOpted,
+            promoCode: appliedPromo,
           });
         }}
       />
