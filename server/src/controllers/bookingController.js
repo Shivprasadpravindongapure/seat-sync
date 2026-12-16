@@ -144,7 +144,16 @@ async function confirmBooking(req, res) {
           ? 0
           : Number(policies.convenience_fee || 0);
       const gstPercent = Number(policies.gst_percent || 0);
-      const classMultipliers = { SL: 1, '3A': 1.8, '2A': 2.6, '1A': 4.0, CC: 1.4 };
+      const classMultipliers = {
+        SL: 1,
+        '3A': 1.8,
+        '2A': 2.6,
+        '1A': 4.0,
+        CC: 1.4,
+        ECONOMY: 1,
+        FLEXI: 1.3,
+        BUSINESS: 2.2,
+      };
       const classMult = classMultipliers[String(req.body.coachClass || '').toUpperCase()] || 1;
       const quotaSurcharge = String(req.body.quota || '').toUpperCase() === 'TQ' ? 150 : 0;
       const insuranceFee = req.body.insuranceOpted ? 1 : 0;

@@ -81,7 +81,16 @@ export default function HoldTimerModal({
     (p) => p.name.trim().length >= 2 && Number(p.age) > 0
   );
 
-  const classMultipliers = { SL: 1, '3A': 1.8, '2A': 2.6, '1A': 4.0, CC: 1.4 };
+  const classMultipliers = {
+    SL: 1,
+    '3A': 1.8,
+    '2A': 2.6,
+    '1A': 4.0,
+    CC: 1.4,
+    ECONOMY: 1,
+    FLEXI: 1.3,
+    BUSINESS: 2.2,
+  };
   const classMult = classMultipliers[hold.coachClass] || 1;
   const quotaSurcharge = hold.quota === 'TQ' ? 150 * passengers.length : 0;
   const computedBaseFare = Math.round((hold.baseFare || 0) * classMult) + quotaSurcharge;
@@ -260,12 +269,34 @@ export default function HoldTimerModal({
                         onChange={(e) => updatePassenger(idx, 'berthPreference', e.target.value)}
                         className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700"
                       >
-                        <option value="No Preference">Berth Preference: No Preference</option>
-                        <option value="Lower (LB)">Lower Berth (LB)</option>
-                        <option value="Middle (MB)">Middle Berth (MB)</option>
-                        <option value="Upper (UB)">Upper Berth (UB)</option>
-                        <option value="Side Lower (SL)">Side Lower (SL)</option>
-                        <option value="Side Upper (SU)">Side Upper (SU)</option>
+                        <option value="No Preference">
+                          {hold.mode === 'FLIGHT'
+                            ? 'Meal / Seat Pref: No Preference'
+                            : hold.mode === 'BUS'
+                            ? 'Deck / Seat Pref: No Preference'
+                            : 'Berth Preference: No Preference'}
+                        </option>
+                        {hold.mode === 'FLIGHT' ? (
+                          <>
+                            <option value="Veg Meal + Window">Veg Meal + Window</option>
+                            <option value="Non-Veg Meal + Aisle">Non-Veg Meal + Aisle</option>
+                            <option value="Extra Legroom">Extra Legroom</option>
+                          </>
+                        ) : hold.mode === 'BUS' ? (
+                          <>
+                            <option value="Lower Deck Window">Lower Deck Window</option>
+                            <option value="Upper Single Sleeper">Upper Single Sleeper</option>
+                            <option value="Front Row">Front Row</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="Lower (LB)">Lower Berth (LB)</option>
+                            <option value="Middle (MB)">Middle Berth (MB)</option>
+                            <option value="Upper (UB)">Upper Berth (UB)</option>
+                            <option value="Side Lower (SL)">Side Lower (SL)</option>
+                            <option value="Side Upper (SU)">Side Upper (SU)</option>
+                          </>
+                        )}
                       </select>
                     </div>
                   ))}
@@ -296,9 +327,15 @@ export default function HoldTimerModal({
                       className="mt-0.5 rounded border-slate-300 text-teal-600"
                     />
                     <span>
-                      <strong className="text-slate-800">IRCTC Travel Insurance (₹1/passenger)</strong>
+                      <strong className="text-slate-800">
+                        {hold.mode === 'FLIGHT'
+                          ? 'Flight Delay & Baggage Cover (₹1/passenger)'
+                          : hold.mode === 'BUS'
+                          ? 'RedBus Trip Assurance (₹1/passenger)'
+                          : 'IRCTC Travel Insurance (₹1/passenger)'}
+                      </strong>
                       <div className="text-[11px] text-slate-500">
-                        Up to ₹10 Lakhs accidental cover during journey
+                        Up to ₹10 Lakhs accidental & trip cover during journey
                       </div>
                     </span>
                   </label>

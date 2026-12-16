@@ -61,7 +61,7 @@ export default function BookingPage() {
   const [travelDate, setTravelDate] = useState(today);
   const [activeCategory, setActiveCategory] = useState('TRAIN');
   const [trainQuota, setTrainQuota] = useState('GN'); // GN | TQ | LD | SS
-  const [selectedClass, setSelectedClass] = useState('3A'); // SL | 3A | 2A | 1A | CC
+  const [selectedClass, setSelectedClass] = useState('3A'); // SL | 3A | 2A | 1A | CC | ECONOMY | FLEXI | BUSINESS
   const [sortFilter, setSortFilter] = useState('DEFAULT');
 
   const [buses, setBuses] = useState([]);
@@ -217,6 +217,7 @@ export default function BookingPage() {
         busId: selectedBus.id,
         busNumber: selectedBus.bus_number,
         busName: selectedBus.bus_name,
+        mode: selectedBus.mode,
         travelDate,
         seatId: seat.id,
         seatIds: [seat.id],
@@ -263,6 +264,7 @@ export default function BookingPage() {
         busId: res.data.busId,
         busNumber: res.data.busNumber,
         busName: res.data.busName,
+        mode: res.data.mode || selectedBus.mode,
         travelDate: res.data.travelDate,
         seatId: res.data.seatId,
         seatIds: res.data.seatIds,
@@ -278,7 +280,8 @@ export default function BookingPage() {
         convenienceFee: res.data.convenienceFee,
         gstAmount: res.data.gstAmount,
         amount: res.data.amount,
-        coachClass: activeCategory === 'TRAIN' ? selectedClass : null,
+        coachClass:
+          activeCategory === 'TRAIN' || activeCategory === 'FLIGHT' ? selectedClass : null,
         quota: activeCategory === 'TRAIN' ? trainQuota : null,
         expiresAt: res.data.expiresAt,
         idempotencyKey: `pay-${res.data.seatIds.join('-')}-${res.data.fromOrder}-${res.data.toOrder}-${crypto.randomUUID()}`,
@@ -434,6 +437,8 @@ export default function BookingPage() {
               onClick={() => {
                 setActiveCategory(cat.id);
                 setSortFilter('DEFAULT');
+                if (cat.id === 'FLIGHT') setSelectedClass('ECONOMY');
+                if (cat.id === 'TRAIN') setSelectedClass('3A');
               }}
               className={`flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-all ${
                 active
@@ -713,6 +718,62 @@ export default function BookingPage() {
                       {bus.pickup_point} → {bus.dropping_point}
                     </span>
                   </div>
+
+                  {/* RedBus Bus Amenities & Rating */}
+                  {activeCategory === 'BUS' && (
+                    <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">
+                          ★ 4.6
+                        </span>
+                        <span className="text-slate-500">Live GPS • Wi-Fi • Charging • Water</span>
+                      </div>
+                      <span className="text-teal-700 font-semibold">
+                        {bus.layout_type === 'SLEEPER_2_1' ? 'Lower & Upper Deck' : '2+2 Pushback'}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* IndiGo / Flight Cabin Selector & Baggage */}
+                  {activeCategory === 'FLIGHT' && (
+                    <div className="mt-3 pt-2.5 border-t border-slate-100 space-y-2">
+                      <div className="flex items-center justify-between text-[10px] text-slate-500">
+                        <span className="font-semibold text-indigo-700">Non-Stop • 1h 25m</span>
+                        <span>15 kg Check-in • 7 kg Cabin</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[
+                          { code: 'ECONOMY', label: 'Economy', mult: 1 },
+                          { code: 'FLEXI', label: 'Flexi+', mult: 1.3 },
+                          { code: 'BUSINESS', label: 'Business', mult: 2.2 },
+                        ].map((cls) => {
+                          const clsFare = Math.round(bus.segment_fare * cls.mult);
+                          const isClsSelected = isSelected && selectedClass === cls.code;
+                          return (
+                            <button
+                              key={cls.code}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedBus(bus);
+                                setSelectedClass(cls.code);
+                              }}
+                              className={`p-1.5 rounded-xl border text-left transition-all ${
+                                isClsSelected
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'bg-slate-50 text-slate-800 border-slate-200 hover:border-indigo-400'
+                              }`}
+                            >
+                              <div className="text-[10px] font-bold">{cls.label}</div>
+                              <div className="text-[11px] font-mono font-bold mt-0.5">
+                                ₹{clsFare}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* IRCTC Train Running Days & Class Selector Pills */}
                   {activeCategory === 'TRAIN' && (
