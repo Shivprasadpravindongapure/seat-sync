@@ -22,7 +22,6 @@ function createRedisClient(name) {
 const redis = createRedisClient('main');
 const redisSubscriber = createRedisClient('subscriber');
 
-// Lua script: Atomically check all legs for a seat and lock them if all are free
 const HOLD_LEGS_LUA = `
   for i = 1, #KEYS do
     if redis.call('EXISTS', KEYS[i]) == 1 then
@@ -37,7 +36,6 @@ const HOLD_LEGS_LUA = `
   return 1
 `;
 
-// Lua script: Atomically verify ownership of all legs and delete them
 const RELEASE_LEGS_LUA = `
   local userId = ARGV[1]
   for i = 1, #KEYS do
@@ -52,22 +50,35 @@ const RELEASE_LEGS_LUA = `
   return 1
 `;
 
-function getHoldKeys(seatId, fromOrder, toOrder) {
+function normalizeDate(travelDate) {
+  if (travelDate && /^\d{4}-\d{2}-\d{2}$/.test(String(travelDate))) {
+    return String(travelDate);
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getHoldKeys(seatId, fromOrder, toOrder, travelDate) {
+  const date = normalizeDate(travelDate);
   const keys = [];
   for (let leg = Number(fromOrder); leg < Number(toOrder); leg += 1) {
-    keys.push(`hold:seat:${seatId}:leg:${leg}-${leg + 1}`);
+    keys.push(`hold:seat:${seatId}:d:${date}:leg:${leg}-${leg + 1}`);
   }
   return keys;
 }
 
 function parseHoldKey(key) {
-  const match = /^hold:seat:(\d+):leg:(\d+)-(\d+)$/.exec(key);
+  const match = /^hold:seat:(\d+):d:(\d{4}-\d{2}-\d{2}):leg:(\d+)-(\d+)$/.exec(key);
   if (!match) return null;
   return {
     seatId: Number(match[1]),
-    fromOrder: Number(match[2]),
-    toOrder: Number(match[3]),
+    travelDate: match[2],
+    fromOrder: Number(match[3]),
+    toOrder: Number(match[4]),
   };
+}
+
+function getWaitlistKey(busId, travelDate) {
+  return `waitlist:bus:${busId}:d:${normalizeDate(travelDate)}`;
 }
 
 async function initKeyspaceNotifications(io) {
@@ -75,7 +86,7 @@ async function initKeyspaceNotifications(io) {
     await redis.config('SET', 'notify-keyspace-events', 'Ex');
     console.log('[Redis] Enabled notify-keyspace-events = Ex');
   } catch (err) {
-    console.warn('[Redis] Could not run CONFIG SET notify-keyspace-events (managed Redis may require enabling it in dashboard):', err.message);
+    console.warn('[Redis] Could not run CONFIG SET notify-keyspace-events:', err.message);
   }
 
   await redisSubscriber.subscribe('__keyevent@0__:expired');
@@ -86,6 +97,7 @@ async function initKeyspaceNotifications(io) {
     if (io) {
       io.emit('seat_updated', {
         seatId: parsed.seatId,
+        travelDate: parsed.travelDate,
         fromOrder: parsed.fromOrder,
         toOrder: parsed.toOrder,
         status: 'AVAILABLE',
@@ -100,7 +112,9 @@ module.exports = {
   redisSubscriber,
   HOLD_LEGS_LUA,
   RELEASE_LEGS_LUA,
+  normalizeDate,
   getHoldKeys,
   parseHoldKey,
+  getWaitlistKey,
   initKeyspaceNotifications,
 };

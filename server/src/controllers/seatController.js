@@ -1,5 +1,12 @@
 const db = require('../config/db');
-const { redis, HOLD_LEGS_LUA, RELEASE_LEGS_LUA, getHoldKeys } = require('../config/redis');
+const {
+  redis,
+  HOLD_LEGS_LUA,
+  RELEASE_LEGS_LUA,
+  normalizeDate,
+  getHoldKeys,
+  getWaitlistKey,
+} = require('../config/redis');
 
 async function getPoliciesMap() {
   const defaults = {
@@ -7,9 +14,9 @@ async function getPoliciesMap() {
     convenience_fee: 25,
     gst_percent: 5,
     cancellation_policy:
-      'Free cancellation up to 6 hours before departure. Tatkal bookings are non-refundable.',
+      'Free cancellation up to 6 hours before departure (85% instant refund). Tatkal bookings receive 0% refund.',
     tatkal_policy:
-      'Tatkal Express buses use atomic Redis Lua locks with zero grace extensions.',
+      'Tatkal bookings use atomic Redis Lua locks + Redis Sorted Set Waitlist for fair flash-sale allocation.',
   };
 
   try {
@@ -26,6 +33,23 @@ async function getPoliciesMap() {
     // fallback to defaults
   }
   return defaults;
+}
+
+async function notifyWaitlistIfAny(io, busId, travelDate) {
+  try {
+    const wlKey = getWaitlistKey(busId, travelDate);
+    const nextUsers = await redis.zrange(wlKey, 0, 0);
+    if (nextUsers.length > 0 && io) {
+      io.emit('waitlist_alert', {
+        busId: Number(busId),
+        travelDate: normalizeDate(travelDate),
+        userId: nextUsers[0],
+        message: 'A seat just opened up! Book now before another passenger grabs it.',
+      });
+    }
+  } catch {
+    // ignore waitlist alert error
+  }
 }
 
 async function getStations(req, res) {
@@ -61,6 +85,8 @@ async function getStations(req, res) {
 async function searchBuses(req, res) {
   const fromName = req.query.fromName ? String(req.query.fromName).trim() : null;
   const toName = req.query.toName ? String(req.query.toName).trim() : null;
+  const modeFilter = req.query.mode ? String(req.query.mode).toUpperCase() : 'ALL';
+  const travelDate = normalizeDate(req.query.date);
   const routeIdParam = req.query.routeId ? Number(req.query.routeId) : null;
 
   try {
@@ -111,27 +137,30 @@ async function searchBuses(req, res) {
     }
 
     if (matchedSegments.length === 0) {
-      return res.json({ buses: [], policies: await getPoliciesMap() });
+      return res.json({ buses: [], travelDate, policies: await getPoliciesMap() });
     }
 
     const policies = await getPoliciesMap();
     const busesList = [];
 
     for (const seg of matchedSegments) {
+      const modeClause = modeFilter !== 'ALL' ? 'AND mode = $2' : '';
+      const params = modeFilter !== 'ALL' ? [seg.route_id, modeFilter] : [seg.route_id];
       const busesRes = await db.query(
-        `SELECT * FROM buses WHERE route_id = $1 AND is_active = true ORDER BY is_tatkal DESC, departure_time ASC`,
-        [seg.route_id]
+        `SELECT * FROM buses WHERE route_id = $1 ${modeClause} AND is_active = true ORDER BY is_tatkal DESC, departure_time ASC`,
+        params
       );
 
       for (const bus of busesRes.rows) {
-        const [seatsRes, bookedRes] = await Promise.all([
+        const [seatsRes, bookedRes, waitlistCount] = await Promise.all([
           db.query('SELECT id FROM seats WHERE bus_id = $1', [bus.id]),
           db.query(
             `SELECT DISTINCT seat_id FROM bookings
-             WHERE bus_id = $1 AND status = 'CONFIRMED'
-               AND from_order < $3 AND to_order > $2`,
-            [bus.id, seg.from_order, seg.to_order]
+             WHERE bus_id = $1 AND travel_date = $2 AND status = 'CONFIRMED'
+               AND from_order < $4 AND to_order > $3`,
+            [bus.id, travelDate, seg.from_order, seg.to_order]
           ),
+          redis.zcard(getWaitlistKey(bus.id, travelDate)),
         ]);
 
         const bookedIds = new Set(bookedRes.rows.map((r) => r.seat_id));
@@ -139,7 +168,7 @@ async function searchBuses(req, res) {
         const seatIds = seatsRes.rows.map((r) => r.id);
         for (const sid of seatIds) {
           if (!bookedIds.has(sid)) {
-            allKeys.push(...getHoldKeys(sid, seg.from_order, seg.to_order));
+            allKeys.push(...getHoldKeys(sid, seg.from_order, seg.to_order, travelDate));
           }
         }
 
@@ -165,6 +194,7 @@ async function searchBuses(req, res) {
           price_per_leg: Number(bus.price_per_leg),
           route_name: seg.route_name,
           route_code: seg.route_code,
+          travel_date: travelDate,
           from_order: seg.from_order,
           to_order: seg.to_order,
           from_station: seg.from_station,
@@ -174,29 +204,63 @@ async function searchBuses(req, res) {
           available_seats: availableSeats,
           held_seats: heldCount,
           booked_seats: bookedIds.size,
+          waitlist_count: Number(waitlistCount || 0),
           segment_fare: baseFare,
         });
       }
     }
 
-    return res.json({ buses: busesList, policies });
+    return res.json({ buses: busesList, travelDate, policies });
   } catch (err) {
     console.error('[Seats:searchBuses] Error:', err.message);
-    return res.status(500).json({ error: 'Failed to search buses' });
+    return res.status(500).json({ error: 'Failed to search vehicles' });
   }
+}
+
+async function computeSplitRecommendation(busId, travelDate, fromOrder, toOrder, seats, allBookings) {
+  if (toOrder - fromOrder < 2) return null;
+
+  const legPlans = [];
+  for (let leg = fromOrder; leg < toOrder; leg += 1) {
+    let foundSeat = null;
+    for (const seat of seats) {
+      const hasBooking = allBookings.some(
+        (b) => b.seat_id === seat.id && b.from_order < leg + 1 && b.to_order > leg
+      );
+      if (hasBooking) continue;
+      const holdVal = await redis.get(getHoldKeys(seat.id, leg, leg + 1, travelDate)[0]);
+      if (!holdVal) {
+        foundSeat = seat;
+        break;
+      }
+    }
+    if (!foundSeat) return null;
+    legPlans.push({
+      fromOrder: leg,
+      toOrder: leg + 1,
+      seatId: foundSeat.id,
+      seatNumber: foundSeat.seat_number,
+    });
+  }
+
+  return {
+    message: 'No single seat is free for the entire trip, but you can complete it with a same-vehicle seat switch:',
+    legs: legPlans,
+  };
 }
 
 async function getSeats(req, res) {
   const busId = req.query.busId ? Number(req.query.busId) : 1;
   const fromOrder = Number(req.query.from || 1);
   const toOrder = Number(req.query.to || 4);
+  const travelDate = normalizeDate(req.query.date);
 
   if (!Number.isInteger(busId) || !Number.isInteger(fromOrder) || !Number.isInteger(toOrder) || fromOrder < 1 || fromOrder >= toOrder) {
     return res.status(400).json({ error: 'Invalid busId or route segment: from must be less than to.' });
   }
 
   try {
-    const [busRes, seatsResult, bookingsResult, policies] = await Promise.all([
+    const [busRes, seatsResult, bookingsResult, policies, waitlistCount] = await Promise.all([
       db.query(
         `SELECT b.*, r.name AS route_name
          FROM buses b
@@ -204,21 +268,23 @@ async function getSeats(req, res) {
          WHERE b.id = $1`,
         [busId]
       ),
-      db.query('SELECT id, seat_number FROM seats WHERE bus_id = $1 ORDER BY id ASC', [busId]),
+      db.query('SELECT id, seat_number, deck, berth_type FROM seats WHERE bus_id = $1 ORDER BY id ASC', [busId]),
       db.query(
         `SELECT seat_id, user_id, from_order, to_order
          FROM bookings
          WHERE bus_id = $1
+           AND travel_date = $2
            AND status = 'CONFIRMED'
-           AND from_order < $3
-           AND to_order > $2`,
-        [busId, fromOrder, toOrder]
+           AND from_order < $4
+           AND to_order > $3`,
+        [busId, travelDate, fromOrder, toOrder]
       ),
       getPoliciesMap(),
+      redis.zcard(getWaitlistKey(busId, travelDate)),
     ]);
 
     if (busRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Bus not found.' });
+      return res.status(404).json({ error: 'Vehicle not found.' });
     }
 
     const bus = busRes.rows[0];
@@ -233,7 +299,7 @@ async function getSeats(req, res) {
     const numLegs = toOrder - fromOrder;
     const allHoldKeys = [];
     for (const seat of seats) {
-      allHoldKeys.push(...getHoldKeys(seat.id, fromOrder, toOrder));
+      allHoldKeys.push(...getHoldKeys(seat.id, fromOrder, toOrder, travelDate));
     }
 
     const holdValues = allHoldKeys.length > 0 ? await redis.mget(allHoldKeys) : [];
@@ -257,6 +323,7 @@ async function getSeats(req, res) {
     });
 
     const currentUserId = req.user ? req.user.id : null;
+    let availableCount = 0;
 
     const enrichedSeats = seats.map((seat, idx) => {
       const booking = bookedMap.get(seat.id);
@@ -264,6 +331,8 @@ async function getSeats(req, res) {
         return {
           id: seat.id,
           seatNumber: seat.seat_number,
+          deck: seat.deck,
+          berthType: seat.berth_type,
           status: 'BOOKED',
           bookedBy: booking.user_id,
           isMine: currentUserId ? booking.user_id === currentUserId : false,
@@ -275,6 +344,8 @@ async function getSeats(req, res) {
         return {
           id: seat.id,
           seatNumber: seat.seat_number,
+          deck: seat.deck,
+          berthType: seat.berth_type,
           status: 'HELD',
           heldBy: holdInfo.holder,
           ttlSeconds: holdInfo.ttlSeconds,
@@ -282,13 +353,21 @@ async function getSeats(req, res) {
         };
       }
 
+      availableCount += 1;
       return {
         id: seat.id,
         seatNumber: seat.seat_number,
+        deck: seat.deck,
+        berthType: seat.berth_type,
         status: 'AVAILABLE',
         isMine: false,
       };
     });
+
+    const splitRecommendation =
+      availableCount === 0
+        ? await computeSplitRecommendation(busId, travelDate, fromOrder, toOrder, seats, bookingsResult.rows)
+        : null;
 
     const pricePerLeg = Number(bus.price_per_leg);
     const baseFare = numLegs * pricePerLeg;
@@ -298,6 +377,7 @@ async function getSeats(req, res) {
 
     return res.json({
       bus: { ...bus, price_per_leg: pricePerLeg },
+      travelDate,
       fromOrder,
       toOrder,
       pricePerLeg,
@@ -305,6 +385,8 @@ async function getSeats(req, res) {
       convenienceFee,
       gstAmount,
       grandTotal,
+      waitlistCount: Number(waitlistCount || 0),
+      splitRecommendation,
       policies,
       seats: enrichedSeats,
     });
@@ -315,61 +397,73 @@ async function getSeats(req, res) {
 }
 
 async function holdSeat(req, res) {
-  const seatId = Number(req.body.seatId);
+  const rawSeatIds = Array.isArray(req.body.seatIds)
+    ? req.body.seatIds.map(Number)
+    : req.body.seatId
+    ? [Number(req.body.seatId)]
+    : [];
+  const seatIds = [...new Set(rawSeatIds)].filter((id) => Number.isInteger(id) && id > 0);
+
   const fromOrder = Number(req.body.fromOrder);
   const toOrder = Number(req.body.toOrder);
+  const travelDate = normalizeDate(req.body.travelDate);
   const virtualUserId = req.body.virtualUserId ? String(req.body.virtualUserId).slice(0, 60) : null;
   const userId = virtualUserId ? `${req.user.id}:${virtualUserId}` : String(req.user.id);
 
   if (
-    !Number.isInteger(seatId) ||
+    seatIds.length === 0 ||
+    seatIds.length > 6 ||
     !Number.isInteger(fromOrder) ||
     !Number.isInteger(toOrder) ||
     fromOrder < 1 ||
     fromOrder >= toOrder
   ) {
-    return res.status(400).json({ error: 'Valid seatId, fromOrder, and toOrder (from < to) are required.' });
+    return res.status(400).json({ error: 'Valid seatId(s) (max 6), fromOrder, and toOrder are required.' });
   }
 
   try {
-    const [seatRes, overlapRes, policies] = await Promise.all([
+    const [seatsRes, overlapRes, policies] = await Promise.all([
       db.query(
-        `SELECT s.id, s.seat_number, s.bus_id, b.price_per_leg, b.bus_number, b.bus_name
+        `SELECT s.id, s.seat_number, s.bus_id, b.price_per_leg, b.bus_number, b.bus_name, b.mode
          FROM seats s
          JOIN buses b ON b.id = s.bus_id
-         WHERE s.id = $1`,
-        [seatId]
+         WHERE s.id = ANY($1::int[])`,
+        [seatIds]
       ),
       db.query(
-        `SELECT id FROM bookings
-         WHERE seat_id = $1
+        `SELECT seat_id FROM bookings
+         WHERE seat_id = ANY($1::int[])
+           AND travel_date = $2
            AND status = 'CONFIRMED'
-           AND from_order < $3
-           AND to_order > $2
+           AND from_order < $4
+           AND to_order > $3
          LIMIT 1`,
-        [seatId, fromOrder, toOrder]
+        [seatIds, travelDate, fromOrder, toOrder]
       ),
       getPoliciesMap(),
     ]);
 
-    if (seatRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Seat not found.' });
+    if (seatsRes.rows.length !== seatIds.length) {
+      return res.status(404).json({ error: 'One or more seats not found.' });
     }
     if (overlapRes.rows.length > 0) {
-      return res.status(409).json({ error: 'Seat is already booked for an overlapping segment.' });
+      return res.status(409).json({ error: 'One or more selected seats are already booked for an overlapping leg.' });
     }
 
-    const seatRow = seatRes.rows[0];
     const holdTtl = Number(policies.hold_ttl_seconds || 300);
-    const keys = getHoldKeys(seatId, fromOrder, toOrder);
-    const acquired = await redis.eval(HOLD_LEGS_LUA, keys.length, ...keys, userId, holdTtl);
+    const allKeys = [];
+    for (const sid of seatIds) {
+      allKeys.push(...getHoldKeys(sid, fromOrder, toOrder, travelDate));
+    }
 
+    const acquired = await redis.eval(HOLD_LEGS_LUA, allKeys.length, ...allKeys, userId, holdTtl);
     if (acquired !== 1) {
       return res.status(409).json({ error: 'Seat is currently held by another user for an overlapping leg.' });
     }
 
+    const firstSeat = seatsRes.rows[0];
     const numLegs = toOrder - fromOrder;
-    const baseFare = numLegs * Number(seatRow.price_per_leg);
+    const baseFare = numLegs * Number(firstSeat.price_per_leg) * seatIds.length;
     const convenienceFee = Number(policies.convenience_fee || 0);
     const gstAmount = Math.round((baseFare * Number(policies.gst_percent || 0)) / 100);
     const grandTotal = baseFare + convenienceFee + gstAmount;
@@ -377,25 +471,32 @@ async function holdSeat(req, res) {
     const expiresAt = Date.now() + holdTtl * 1000;
     const io = req.app.get('io');
     if (io) {
-      io.emit('seat_updated', {
-        busId: seatRow.bus_id,
-        seatId,
-        seatNumber: seatRow.seat_number,
-        fromOrder,
-        toOrder,
-        status: 'HELD',
-        userId,
-        expiresAt,
-      });
+      for (const s of seatsRes.rows) {
+        io.emit('seat_updated', {
+          busId: s.bus_id,
+          seatId: s.id,
+          seatNumber: s.seat_number,
+          travelDate,
+          fromOrder,
+          toOrder,
+          status: 'HELD',
+          userId,
+          expiresAt,
+        });
+      }
     }
 
     return res.json({
       success: true,
-      busId: seatRow.bus_id,
-      busNumber: seatRow.bus_number,
-      busName: seatRow.bus_name,
-      seatId,
-      seatNumber: seatRow.seat_number,
+      busId: firstSeat.bus_id,
+      busNumber: firstSeat.bus_number,
+      busName: firstSeat.bus_name,
+      mode: firstSeat.mode,
+      travelDate,
+      seatId: firstSeat.id,
+      seatIds,
+      seatNumber: seatsRes.rows.map((s) => s.seat_number).join(', '),
+      seats: seatsRes.rows.map((s) => ({ id: s.id, seatNumber: s.seat_number })),
       fromOrder,
       toOrder,
       userId,
@@ -408,53 +509,98 @@ async function holdSeat(req, res) {
     });
   } catch (err) {
     console.error('[Seats:holdSeat] Error:', err.message);
-    return res.status(500).json({ error: 'Failed to hold seat' });
+    return res.status(500).json({ error: 'Failed to hold seat(s)' });
   }
 }
 
 async function releaseHold(req, res) {
-  const seatId = Number(req.body.seatId || req.query.seatId);
+  const rawSeatIds = Array.isArray(req.body.seatIds)
+    ? req.body.seatIds.map(Number)
+    : req.body.seatId || req.query.seatId
+    ? [Number(req.body.seatId || req.query.seatId)]
+    : [];
+  const seatIds = [...new Set(rawSeatIds)].filter((id) => Number.isInteger(id) && id > 0);
   const fromOrder = Number(req.body.fromOrder || req.query.fromOrder);
   const toOrder = Number(req.body.toOrder || req.query.toOrder);
+  const travelDate = normalizeDate(req.body.travelDate || req.query.travelDate);
   const userId = String(req.user.id);
 
-  if (!Number.isInteger(seatId) || !Number.isInteger(fromOrder) || !Number.isInteger(toOrder) || fromOrder >= toOrder) {
-    return res.status(400).json({ error: 'Valid seatId, fromOrder, and toOrder are required.' });
+  if (seatIds.length === 0 || !Number.isInteger(fromOrder) || !Number.isInteger(toOrder) || fromOrder >= toOrder) {
+    return res.status(400).json({ error: 'Valid seatId(s), fromOrder, and toOrder are required.' });
   }
 
   try {
-    const keys = getHoldKeys(seatId, fromOrder, toOrder);
-    const released = await redis.eval(RELEASE_LEGS_LUA, keys.length, ...keys, userId);
+    const allKeys = [];
+    for (const sid of seatIds) {
+      allKeys.push(...getHoldKeys(sid, fromOrder, toOrder, travelDate));
+    }
 
+    const released = await redis.eval(RELEASE_LEGS_LUA, allKeys.length, ...allKeys, userId);
     if (released !== 1) {
       return res.status(403).json({ error: 'You do not own the active hold for this seat.' });
     }
 
-    const seatInfo = await db.query('SELECT bus_id FROM seats WHERE id = $1', [seatId]);
+    const seatInfo = await db.query('SELECT id, bus_id FROM seats WHERE id = ANY($1::int[])', [seatIds]);
     const io = req.app.get('io');
     if (io) {
-      io.emit('seat_updated', {
-        busId: seatInfo.rows[0]?.bus_id,
-        seatId,
-        fromOrder,
-        toOrder,
-        status: 'AVAILABLE',
-        userId,
-      });
+      for (const s of seatInfo.rows) {
+        io.emit('seat_updated', {
+          busId: s.bus_id,
+          seatId: s.id,
+          travelDate,
+          fromOrder,
+          toOrder,
+          status: 'AVAILABLE',
+          userId,
+        });
+      }
+      if (seatInfo.rows[0]) {
+        await notifyWaitlistIfAny(io, seatInfo.rows[0].bus_id, travelDate);
+      }
     }
 
-    return res.json({ success: true, seatId, fromOrder, toOrder, status: 'AVAILABLE' });
+    return res.json({ success: true, seatIds, fromOrder, toOrder, status: 'AVAILABLE' });
   } catch (err) {
     console.error('[Seats:releaseHold] Error:', err.message);
     return res.status(500).json({ error: 'Failed to release hold' });
   }
 }
 
+async function joinWaitlist(req, res) {
+  const busId = Number(req.body.busId);
+  const travelDate = normalizeDate(req.body.travelDate);
+  const userId = String(req.user.id);
+
+  if (!busId) {
+    return res.status(400).json({ error: 'busId is required.' });
+  }
+
+  try {
+    const wlKey = getWaitlistKey(busId, travelDate);
+    await redis.zadd(wlKey, Date.now(), userId);
+    await redis.expire(wlKey, 86400);
+    const rank = await redis.zrank(wlKey, userId);
+    const total = await redis.zcard(wlKey);
+
+    return res.json({
+      success: true,
+      busId,
+      travelDate,
+      position: rank !== null ? rank + 1 : total,
+      totalWaitlisted: total,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to join waitlist' });
+  }
+}
+
 module.exports = {
   getPoliciesMap,
+  notifyWaitlistIfAny,
   getStations,
   searchBuses,
   getSeats,
   holdSeat,
   releaseHold,
+  joinWaitlist,
 };

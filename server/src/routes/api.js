@@ -5,6 +5,7 @@ const authController = require('../controllers/authController');
 const seatController = require('../controllers/seatController');
 const bookingController = require('../controllers/bookingController');
 const adminController = require('../controllers/adminController');
+const partnerController = require('../controllers/partnerController');
 
 const router = express.Router();
 
@@ -30,11 +31,19 @@ router.get('/buses/search', authenticate, seatController.searchBuses);
 router.get('/seats', authenticate, seatController.getSeats);
 router.post('/seats/hold', authenticate, apiLimiter, seatController.holdSeat);
 router.delete('/seats/hold', authenticate, seatController.releaseHold);
+router.post('/waitlist/join', authenticate, seatController.joinWaitlist);
 
-// Booking & Audit routes
+// Booking, PNR, Cancel & Audit routes
 router.post('/bookings/confirm', authenticate, apiLimiter, bookingController.confirmBooking);
+router.get('/bookings/my', authenticate, bookingController.getMyBookings);
+router.get('/bookings/pnr/:pnr', authenticate, bookingController.getBookingByPnr);
+router.post('/bookings/:id/cancel', authenticate, bookingController.cancelBooking);
 router.get('/bookings/logs', authenticate, bookingController.getBookingLogs);
 router.post('/admin/reset', authenticate, bookingController.resetDemo);
+
+// Partner / Vehicle Owner routes (any authenticated user can list their vehicle)
+router.get('/partner/vehicles', authenticate, partnerController.getPartnerVehicles);
+router.post('/partner/vehicles', authenticate, partnerController.createPartnerVehicle);
 
 // Admin Management routes (Protected by requireAdmin)
 router.get('/admin/overview', authenticate, requireAdmin, adminController.getAdminOverview);

@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { generateSeatsForVehicle } = require('../utils/seatGenerator');
 
 async function getAdminOverview(req, res) {
   try {
@@ -114,6 +115,8 @@ async function upsertStation(req, res) {
 
 async function createBus(req, res) {
   const routeId = Number(req.body.route_id);
+  const mode = String(req.body.mode || 'BUS').toUpperCase();
+  const layoutType = String(req.body.layout_type || 'SEATER_2_2').toUpperCase();
   const busNumber = String(req.body.bus_number || '').trim().toUpperCase();
   const busName = String(req.body.bus_name || '').trim();
   const busType = String(req.body.bus_type || 'AC Sleeper').trim();
@@ -133,19 +136,14 @@ async function createBus(req, res) {
   try {
     await client.query('BEGIN');
     const busRes = await client.query(
-      `INSERT INTO buses (route_id, bus_number, bus_name, bus_type, total_seats, price_per_leg, departure_time, arrival_time, is_tatkal)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `INSERT INTO buses (route_id, mode, layout_type, owner_id, bus_number, bus_name, bus_type, total_seats, price_per_leg, departure_time, arrival_time, is_tatkal)
+       VALUES ($1, $2, $3, 'admin', $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING *`,
-      [routeId, busNumber, busName, busType, totalSeats, pricePerLeg, departureTime, arrivalTime, isTatkal]
+      [routeId, mode, layoutType, busNumber, busName, busType, totalSeats, pricePerLeg, departureTime, arrivalTime, isTatkal]
     );
     const bus = busRes.rows[0];
 
-    await client.query(
-      `INSERT INTO seats (bus_id, seat_number)
-       SELECT $1, chr(65 + ((s.num - 1) / 4)) || (((s.num - 1) % 4) + 1)::text
-       FROM generate_series(1, $2) AS s(num)`,
-      [bus.id, totalSeats]
-    );
+    await generateSeatsForVehicle(client, bus.id, layoutType, totalSeats);
 
     await client.query('COMMIT');
     const io = req.app.get('io');
